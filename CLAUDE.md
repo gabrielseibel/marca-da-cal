@@ -18,7 +18,20 @@ npm run build        # tsc + build das duas páginas em dist/
 node scripts/capturas.mjs <pasta>        # capturas da tela em cada fase (modo teclado)
 node scripts/capturas-extra.mjs <pasta>  # treino, trave e replay
 node scripts/medir-fps.mjs               # fps com GPU real (Chrome instalado), normal e CPU 4x lenta
+node scripts/capturas.mjs <pasta> --gpu  # mesmas capturas com a placa de vídeo (bem mais fiel)
+node scripts/olhar-estadio.mjs <pasta>   # estádio de vários ângulos, com e sem torcida
+node scripts/capturas-controle.mjs <pasta> # telas do celular com sensor simulado (mira por apontar, goleiro)
+npm run arte          # Blender (sem interface) gera a arte em arte/saida e otimiza para public/modelos
 ```
+
+## Arte (Blender → navegador)
+
+- `arte/gerar.py` cria tudo por código. Coordenadas do jogo convertidas com `T(x, y, z)` (Blender é z para cima).
+- Estádio: um objeto só; a UV 2 (`luz`) é feita à mão (arquibancada desenrolada em faixas; cadeiras usam a luz do degrau). Bake DIFFUSE (direto + indireto, sem cor) → `estadio_luz`; sombra do chão inteiro → `campo_sombra`. No three.js os materiais viram `MeshBasicMaterial` com `lightMap` (canal 1).
+- O otimizador precisa de `--prune-attributes false`, senão apaga a UV do lightmap (nenhum material do glTF a referencia).
+- Jogador/goleiro: malha única (modificador Skin) com esqueleto cujos ossos têm os nomes das articulações do código. `Boneco` converte as poses para o referencial de repouso de cada osso (q = local · W⁻¹ · R · W).
+- Lugares da torcida saem em `lugares.bin` (Int16), já com a sombra da cobertura por lugar.
+- O teste de desempenho roda no projeto Playwright `gpu` (Chrome instalado + placa de vídeo); WebGL por software não mede fps de verdade. Os outros e2e usam `?qualidade=0`.
 
 Para testar tela e controle no mesmo navegador sem PeerJS: `?rede=local` nas duas abas (BroadcastChannel). `?debug=1` mostra fps/latências na tela e o gráfico do sensor no controle.
 
@@ -27,7 +40,7 @@ Para testar tela e controle no mesmo navegador sem PeerJS: `?rede=local` nas dua
 - `src/jogo/` — lógica pura, **sem three.js e sem DOM**, testável, aleatório com semente. `config.ts` concentra todos os números ajustáveis. `partida.ts` é a máquina de estados (`PREPARANDO → MIRA → CONTATO → CORRIDA → BOLA_NO_AR → RESULTADO → (REPLAY) → … → FIM`), recebe o tempo do relógio do jogo e devolve eventos.
 - `src/rede/` — `protocolo.ts` (mensagens tipadas, com versão), `transporte.ts` (PeerJS e BroadcastChannel), `relogio.ts` (sincronização estilo NTP).
 - `src/tela/` — página do PC. `main.ts` é o diretor: dono da `Partida`, converte instantes do celular para o relógio do jogo, decide a tela de cada celular. `lance.ts` anima o lance como função do tempo (o mesmo código desenha o replay).
-- `src/controle/` — página do celular. **Não pode importar three.js** nem nada de `src/tela/`. Só envia entradas; o que mostrar vem da tela.
+- `src/controle/` — página do celular. **Não pode importar three.js** nem nada de `src/tela/`. Só envia entradas; o que mostrar vem da tela. `movimento.ts` (puro): detector de mergulho do goleiro e apontador (mira na TV). O jogador deve poder jogar olhando a TV.
 
 ## Regras que não podem quebrar
 
