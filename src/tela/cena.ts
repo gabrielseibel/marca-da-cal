@@ -305,15 +305,17 @@ vec3 corGramado(vec2 p){
 
 // ------------------------------------------------------------------ placas de LED
 
+/** Paródias de marcas reais (só o nome trocado, nas cores da original; nenhum logotipo). */
 const MARCAS: [string, string, string][] = [
-  ['PASTEL DO ZÉ', '#ff4b3a', '#fff7d6'],
-  ['FERRAGENS TROVÃO', '#1f5bff', '#ffffff'],
-  ['AÇAÍ MAROLINHA', '#7b3cff', '#ffe7ff'],
-  ['GÁS FOGO AZUL', '#ffc21a', '#14305e'],
-  ['BOLO DE ROLO DONA LIA', '#10c3b5', '#ffffff'],
-  ['RÁDIO ARQUIBANCADA FM', '#10241b', '#ffd23f'],
-  ['CHUTEIRA VELOZ', '#ff7a1a', '#ffffff'],
-  ['MECÂNICA PÉ DE PANO', '#8fd61f', '#10241b'],
+  ['COCA-COLAPSO', '#e41b23', '#ffffff'],
+  ['ABIBAS', '#111111', '#ffffff'],
+  ['MÉQUI DONALDO', '#da291c', '#ffc72c'],
+  ['NUNCABANK', '#820ad1', '#ffffff'],
+  ['IFOME', '#ea1d2c', '#ffffff'],
+  ['RED BOI · TE DÁ CHIFRES', '#1d2c6b', '#ffcc00'],
+  ['NETFLOPS', '#000000', '#e50914'],
+  ['BRADESCONTO', '#cc092f', '#ffffff'],
+  ['MERCADO LIVRAI-NOS', '#ffe600', '#2d3277'],
 ];
 
 class PlacasLed {
@@ -331,7 +333,10 @@ class PlacasLed {
         g.fillStyle = gr;
         g.fillRect(i * w, 0, w, 128);
         g.fillStyle = letra;
-        g.font = '900 72px system-ui, sans-serif';
+        // Fonte do maior tamanho que cabe na placa (nomes longos ficam menores, sem espremer)
+        let tam = 72;
+        g.font = `900 ${tam}px system-ui, sans-serif`;
+        while (tam > 40 && g.measureText(nome).width > w - 40) g.font = `900 ${(tam -= 4)}px system-ui, sans-serif`;
         g.textAlign = 'center';
         g.textBaseline = 'middle';
         g.fillText(nome, i * w + w / 2, 68, w - 30);
