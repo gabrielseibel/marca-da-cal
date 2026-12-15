@@ -1,8 +1,9 @@
-// Personagens feitos de primitivas, com articulações para animação procedural.
+// Personagens: modelo do Blender com esqueleto, animado por poses procedurais.
 // O boneco olha para +z no espaço local; a esquerda dele fica em +x.
 
 import * as THREE from 'three';
-import { toon } from './cena';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 export interface Pose {
   inclinaX: number; // tronco para frente (+) / trás
@@ -50,6 +51,7 @@ export function misturar(a: Pose, b: Pose, t: number): Pose {
 
 const PELES = ['#f1c7a3', '#c98e62', '#8d5a3b', '#e0ac82', '#5e3a24'];
 const CABELOS = ['#2b1d14', '#111111', '#6b4423', '#d8b25a', '#3a2a20'];
+const ESTILOS_CABELO = ['cabelo_curto', 'cabelo_volume', 'cabelo_raspado'];
 
 export interface Visual {
   camisa: string;
@@ -58,107 +60,109 @@ export interface Visual {
   goleiro?: boolean;
   pele?: number;
   cabelo?: number;
+  estilo?: number;
 }
 
+/** Altura dos quadris no modelo do Blender. */
+const QUADRIL = 0.92;
+
+interface Repouso {
+  osso: THREE.Object3D;
+  local: THREE.Quaternion;
+  mundo: THREE.Quaternion;
+  inv: THREE.Quaternion;
+}
+
+/**
+ * Jogador do Blender (malha com esqueleto). As poses do jogo são escritas como se cada articulação
+ * tivesse os eixos do corpo (x = esquerda, y = cima, z = frente); aqui convertemos para o referencial
+ * de repouso de cada osso: q = local · (W⁻¹ · R · W).
+ */
 export class Boneco {
   /** Posição dos quadris no mundo; girar este grupo gira o corpo inteiro (mergulho). */
   readonly raiz = new THREE.Group();
-  private tronco = new THREE.Group();
-  private cabeca = new THREE.Group();
-  private ombroE = new THREE.Group();
-  private ombroD = new THREE.Group();
-  private cotE = new THREE.Group();
-  private cotD = new THREE.Group();
-  private coxaE = new THREE.Group();
-  private coxaD = new THREE.Group();
-  private joeE = new THREE.Group();
-  private joeD = new THREE.Group();
   readonly maoE = new THREE.Object3D();
   readonly maoD = new THREE.Object3D();
-  private mats: Record<'camisa' | 'calcao' | 'meiao' | 'pele' | 'cabelo' | 'chuteira' | 'luva', THREE.MeshToonMaterial>;
+  private ossos = new Map<string, Repouso>();
+  private mats = new Map<string, THREE.MeshStandardMaterial>();
+  private qR = new THREE.Quaternion();
+  private qT = new THREE.Quaternion();
+  private eR = new THREE.Euler();
 
-  constructor(v: Visual) {
-    this.mats = {
-      camisa: toon(v.camisa),
-      calcao: toon(v.calcao),
-      meiao: toon(v.meiao),
-      pele: toon(PELES[v.pele ?? 0]),
-      cabelo: toon(CABELOS[v.cabelo ?? 0]),
-      chuteira: toon('#1d1d1f'),
-      luva: toon(v.goleiro ? '#f4f4f4' : PELES[v.pele ?? 0]),
-    };
-    const m = this.mats;
-    const malha = (geo: THREE.BufferGeometry, mat: THREE.Material, pai: THREE.Object3D, x = 0, y = 0, z = 0) => {
-      const o = new THREE.Mesh(geo, mat);
-      o.position.set(x, y, z);
-      o.castShadow = true;
-      pai.add(o);
-      return o;
-    };
-    this.raiz.add(this.tronco);
-    // Tronco e quadril
-    malha(new THREE.CapsuleGeometry(0.21, 0.12, 3, 8), m.calcao, this.tronco, 0, 0.02, 0).scale.set(1.05, 1, 0.8);
-    malha(new THREE.CapsuleGeometry(0.22, 0.3, 3, 8), m.camisa, this.tronco, 0, 0.34, 0).scale.set(1.1, 1, 0.78);
-    // número nas costas (faixa clara)
-    malha(new THREE.BoxGeometry(0.16, 0.18, 0.02), toon('#ffffff'), this.tronco, 0, 0.38, -0.175);
-    // Cabeça
-    this.cabeca.position.set(0, 0.66, 0);
-    this.tronco.add(this.cabeca);
-    malha(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 6), m.pele, this.cabeca, 0, 0.02, 0);
-    malha(new THREE.IcosahedronGeometry(0.17, 1), m.pele, this.cabeca, 0, 0.18, 0.01);
-    malha(new THREE.SphereGeometry(0.175, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), m.cabelo, this.cabeca, 0, 0.2, -0.01);
-    const olho = new THREE.SphereGeometry(0.025, 6, 4);
-    const preto = toon('#141414');
-    malha(olho, preto, this.cabeca, 0.06, 0.2, 0.155);
-    malha(olho, preto, this.cabeca, -0.06, 0.2, 0.155);
-    // Braços (ombro → cotovelo → mão)
-    const braco = (ombro: THREE.Group, cot: THREE.Group, mao: THREE.Object3D, s: number) => {
-      ombro.position.set(s * 0.27, 0.52, 0);
-      this.tronco.add(ombro);
-      malha(new THREE.CapsuleGeometry(0.065, 0.2, 2, 6), v.goleiro ? m.camisa : m.camisa, ombro, 0, -0.14, 0);
-      cot.position.set(0, -0.3, 0);
-      ombro.add(cot);
-      malha(new THREE.CapsuleGeometry(0.055, 0.18, 2, 6), v.goleiro ? m.camisa : m.pele, cot, 0, -0.12, 0);
-      malha(new THREE.IcosahedronGeometry(v.goleiro ? 0.085 : 0.06, 0), m.luva, cot, 0, -0.27, 0);
-      mao.position.set(0, -0.28, 0);
+  constructor(modelo: GLTF, v: Visual) {
+    const cena = cloneSkeleton(modelo.scene);
+    cena.position.y = -QUADRIL;
+    this.raiz.add(cena);
+    const estilo = ESTILOS_CABELO[(v.estilo ?? 0) % ESTILOS_CABELO.length];
+    cena.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.castShadow = true;
+        m.frustumCulled = false;
+        const trocar = (mat: THREE.Material) => {
+          const c = (mat as THREE.MeshStandardMaterial).clone();
+          c.envMapIntensity = 0.7;
+          this.mats.set(c.name, c);
+          return c;
+        };
+        m.material = Array.isArray(m.material) ? m.material.map(trocar) : trocar(m.material);
+        if (o.name.startsWith('cabelo_')) o.visible = o.name === estilo;
+      }
+    });
+    this.raiz.updateMatrixWorld(true);
+    const qRaiz = this.raiz.getWorldQuaternion(new THREE.Quaternion()).invert();
+    for (const nome of ['tronco', 'cabeca', 'ombroE', 'ombroD', 'cotE', 'cotD', 'coxaE', 'coxaD', 'joeE', 'joeD']) {
+      const osso = cena.getObjectByName(nome);
+      if (!osso) throw new Error(`Osso ${nome} não encontrado no modelo`);
+      const mundo = qRaiz.clone().multiply(osso.getWorldQuaternion(new THREE.Quaternion()));
+      this.ossos.set(nome, { osso, local: osso.quaternion.clone(), mundo, inv: mundo.clone().invert() });
+    }
+    // Pontos das mãos (para a bola encaixar no "agarrou")
+    for (const [lado, s, mao] of [
+      ['E', 1, this.maoE],
+      ['D', -1, this.maoD],
+    ] as const) {
+      const cot = this.ossos.get(`cot${lado}`)!.osso;
+      const p = new THREE.Vector3(s * 0.3, 0.82, 0.02);
+      cena.localToWorld(p);
+      cot.worldToLocal(p);
+      mao.position.copy(p);
       cot.add(mao);
-    };
-    braco(this.ombroE, this.cotE, this.maoE, 1);
-    braco(this.ombroD, this.cotD, this.maoD, -1);
-    // Pernas (quadril → joelho → pé)
-    const perna = (coxa: THREE.Group, joe: THREE.Group, s: number) => {
-      coxa.position.set(s * 0.11, -0.04, 0);
-      this.raiz.add(coxa);
-      malha(new THREE.CapsuleGeometry(0.085, 0.24, 2, 6), m.calcao, coxa, 0, -0.17, 0).scale.set(1, 0.55, 1);
-      malha(new THREE.CapsuleGeometry(0.075, 0.22, 2, 6), m.pele, coxa, 0, -0.3, 0);
-      joe.position.set(0, -0.44, 0);
-      coxa.add(joe);
-      malha(new THREE.CapsuleGeometry(0.07, 0.26, 2, 6), m.meiao, joe, 0, -0.2, 0);
-      malha(new THREE.BoxGeometry(0.11, 0.08, 0.24), m.chuteira, joe, 0, -0.44, 0.05);
-    };
-    perna(this.coxaE, this.joeE, 1);
-    perna(this.coxaD, this.joeD, -1);
-    this.raiz.position.y = 0.92;
+    }
+    this.setVisual({ ...v, pele: v.pele ?? 1, cabelo: v.cabelo ?? 0 } as Visual);
     this.aplicar(POSE_ZERO);
   }
 
   setVisual(v: Partial<Visual>) {
-    if (v.camisa) this.mats.camisa.color.set(v.camisa);
-    if (v.calcao) this.mats.calcao.color.set(v.calcao);
-    if (v.meiao) this.mats.meiao.color.set(v.meiao);
+    const cor = (nome: string, hex: string) => this.mats.get(nome)?.color.set(hex);
+    if (v.camisa) cor('camisa', v.camisa);
+    if (v.calcao) cor('calcao', v.calcao);
+    if (v.meiao) cor('meiao', v.meiao);
+    if (v.pele !== undefined) cor('pele', PELES[v.pele % PELES.length]);
+    if (v.cabelo !== undefined) {
+      cor('cabelo', CABELOS[v.cabelo % CABELOS.length]);
+    }
+  }
+
+  private girar(nome: string, x: number, y: number, z: number) {
+    const r = this.ossos.get(nome)!;
+    this.qR.setFromEuler(this.eR.set(x, y, z));
+    // W⁻¹ · R · W, depois aplicado sobre a rotação local de repouso
+    this.qT.copy(r.inv).multiply(this.qR).multiply(r.mundo);
+    r.osso.quaternion.copy(r.local).multiply(this.qT);
   }
 
   aplicar(p: Pose) {
-    this.tronco.rotation.set(p.inclinaX, p.troncoY, p.troncoZ);
-    this.cabeca.rotation.x = p.cabecaX;
-    this.ombroE.rotation.set(p.bracoEX, 0, p.bracoEZ);
-    this.ombroD.rotation.set(p.bracoDX, 0, p.bracoDZ);
-    this.cotE.rotation.x = -p.cotoveloE;
-    this.cotD.rotation.x = -p.cotoveloD;
-    this.coxaE.rotation.set(p.pernaEX, 0, p.pernaEZ);
-    this.coxaD.rotation.set(p.pernaDX, 0, p.pernaDZ);
-    this.joeE.rotation.x = p.joelhoE;
-    this.joeD.rotation.x = p.joelhoD;
+    this.girar('tronco', p.inclinaX, p.troncoY, p.troncoZ);
+    this.girar('cabeca', p.cabecaX, 0, 0);
+    this.girar('ombroE', p.bracoEX, 0, p.bracoEZ - 0.1);
+    this.girar('ombroD', p.bracoDX, 0, p.bracoDZ + 0.1);
+    this.girar('cotE', -p.cotoveloE, 0, 0);
+    this.girar('cotD', -p.cotoveloD, 0, 0);
+    this.girar('coxaE', p.pernaEX, 0, p.pernaEZ);
+    this.girar('coxaD', p.pernaDX, 0, p.pernaDZ);
+    this.girar('joeE', p.joelhoE, 0, 0);
+    this.girar('joeD', p.joelhoD, 0, 0);
   }
 
   /** Posição de uma mão no mundo. */
@@ -290,7 +294,7 @@ export function poseLamenta(t: number): Pose {
 
 /** Tom de pele e cabelo variados, sorteados por lado (fixos na partida). */
 export function visualAleatorio(semente: number) {
-  return { pele: semente % PELES.length, cabelo: (semente * 7 + 3) % CABELOS.length };
+  return { pele: semente % PELES.length, cabelo: (semente * 7 + 3) % CABELOS.length, estilo: semente % 3 };
 }
 
 /** Escurece/clareia uma cor (para o uniforme do goleiro). */

@@ -1,6 +1,10 @@
 import { chromium } from '@playwright/test';
 const OUT = process.argv[2];
-const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+// Com --gpu usa o Chrome instalado e a placa de vídeo (bem mais fiel que o WebGL por software)
+const gpu = process.argv.includes('--gpu');
+const b = gpu
+  ? await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11'] })
+  : await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const pg = await b.newPage({ viewport: { width: 1280, height: 720 } });
 pg.on('console', (m) => m.type() === 'error' && console.log('ERRO:', m.text()));
 pg.on('pageerror', (e) => console.log('PAGEERROR:', e.message));
@@ -11,7 +15,7 @@ await pg.evaluate(() => window.__marca.semCelular());
 await pg.waitForTimeout(500);
 await pg.screenshot({ path: OUT + '/02-sala-teclado.png' });
 await pg.evaluate(() => { window.__marca.semente(5); window.__marca.comecar(); });
-const esperarFase = async (f) => { for (let i = 0; i < 200; i++) { const e = await pg.evaluate(() => window.__marca.estado().fase); if (e === f) return; await pg.waitForTimeout(50); } throw new Error('fase ' + f); };
+const esperarFase = async (f) => { for (let i = 0; i < 600; i++) { const e = await pg.evaluate(() => window.__marca.estado().fase); if (e === f) return; await pg.waitForTimeout(50); } const e = await pg.evaluate(() => { const x = window.__marca.estado(); return { fase: x.fase, fps: x.fps, q: x.qualidade, pausado: x.pausado }; }); throw new Error('fase ' + f + ' ' + JSON.stringify(e)); };
 await esperarFase('MIRA');
 await pg.mouse.move(900, 300);
 await pg.waitForTimeout(400);
@@ -33,6 +37,18 @@ await pg.screenshot({ path: OUT + '/07-resultado.png' });
 await pg.waitForTimeout(1500);
 await pg.screenshot({ path: OUT + '/08-heroi.png' });
 await pg.evaluate(() => window.__marca.proxima());
+for (let k = 0; k < 3; k++) {
+  await pg.waitForFunction(() => ['MIRA', 'CORRIDA'].includes(window.__marca.estado().fase), undefined, { timeout: 30000 });
+  const est = await pg.evaluate(() => window.__marca.estado());
+  if (est.cobranca.batedor === 1) break;
+  await pg.evaluate(() => window.__marca.teclado.mirar(-2.5, 0.5));
+  await esperarFase('CONTATO');
+  await pg.evaluate(() => window.__marca.teclado.contato(0, 0));
+  await esperarFase('CORRIDA');
+  await pg.evaluate(() => window.__marca.teclado.chutar(0.7, 0));
+  await esperarFase('RESULTADO');
+  await pg.evaluate(() => window.__marca.proxima());
+}
 await esperarFase('CORRIDA');
 await pg.evaluate(() => window.__marca.teclado.mergulhar('alto-dir', -200));
 await pg.waitForTimeout(500);

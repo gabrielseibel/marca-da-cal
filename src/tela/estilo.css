@@ -595,16 +595,17 @@ body {
 }
 .bola-toque {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  right: 4vw;
+  top: 52%;
+  transform: translateY(-50%);
   text-align: center;
+  width: min(300px, 26vw);
 }
 .bola-toque[hidden] {
   display: none;
 }
 .bola-toque .bola {
-  width: min(280px, 40vh);
+  width: min(240px, 34vh);
   aspect-ratio: 1;
   border-radius: 50%;
   margin: 0 auto 14px;
@@ -626,10 +627,13 @@ body {
   pointer-events: none;
 }
 .bola-toque .previa {
-  font-size: 24px;
+  font-size: 18px;
   color: var(--destaque);
   min-height: 34px;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+  background: var(--vidro);
+  border-radius: 12px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
 }
 .forca {
   position: absolute;
@@ -706,4 +710,47 @@ body {
   .meio-placar {
     display: none;
   }
+}
+
+/* ---------- carregamento da arte ---------- */
+#carregando {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 18px;
+  background: radial-gradient(circle at 50% 35%, #1d5a3e, #0a2016);
+  z-index: 5;
+  transition: opacity 0.5s;
+}
+#carregando.sumir {
+  opacity: 0;
+  pointer-events: none;
+}
+#carregando strong {
+  font-family: var(--titulo);
+  font-weight: 400;
+  font-size: clamp(48px, 8vw, 96px);
+  -webkit-text-stroke: 4px #10241b;
+  paint-order: stroke fill;
+}
+#carregando b {
+  display: block;
+  width: min(420px, 70vw);
+  height: 10px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+}
+#carregando i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--destaque);
+  transition: width 0.2s;
+}
+#carregando span {
+  color: var(--cal-2);
+  font-size: 18px;
 }

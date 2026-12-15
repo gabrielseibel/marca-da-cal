@@ -65,7 +65,7 @@ export async function abrirTela(browser: Browser, ponte: Ponte) {
   const tela = await ctx.newPage();
   const erros: string[] = [];
   tela.on('pageerror', (e) => erros.push(e.message));
-  await tela.goto('?rede=local');
+  await tela.goto('?rede=local&qualidade=0');
   await tela.waitForFunction(() => !!(window as unknown as { __marca?: unknown }).__marca);
   return { ctx, tela, erros };
 }

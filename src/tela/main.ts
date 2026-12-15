@@ -12,6 +12,7 @@ import type { DaTela, DoControle, TelaControle, Topo } from '../rede/protocolo';
 import { tipoRedeDaUrl } from '../rede/transporte';
 import { NOME_ZONA } from '../controle/gestos';
 import { Cena, type Qualidade } from './cena';
+import { carregarRecursos, type Recursos } from './recursos';
 import { Cameras, type Plano } from './cameras';
 import { Lance, type Momento } from './lance';
 import { Hud, type LadoPlacar } from './hud';
@@ -89,10 +90,10 @@ class Jogo {
   recordeTreino = guardar.ler('mdc.recordeTreino', 0);
   novoRecorde = false;
 
-  constructor() {
-    this.cena = new Cena(document.getElementById('jogo')!);
+  constructor(r: Recursos) {
+    this.cena = new Cena(document.getElementById('jogo')!, r);
     this.cams = new Cameras(this.cena.camera);
-    this.lance = new Lance(this.cena.scene);
+    this.lance = new Lance(this.cena.scene, r);
     this.hud = new Hud(document.getElementById('hud')!);
     this.lance.aoEstufarRede = (x, y, f) => {
       this.cena.rede.estufar(x, y, f);
@@ -772,6 +773,8 @@ class Jogo {
       this.hud.placar(lados, { titulo: ms ? 'Morte súbita' : `Cobrança ${num}`, sub: `${NOME_DIFICULDADE[p.dificuldade]} · ${p.modo === 'versus' ? 'Versus' : 'Solo'}`, morteSubita: ms });
     }
     this.hud.instrucao(this.textoInstrucao());
+    if (p.modo === 'treino') this.cena.telao(`${p.treino.pontos} PONTOS`, `Treino · recorde ${this.recordeTreino}`);
+    else this.cena.telao(`${p.jogadores[0].nome.toUpperCase()} ${p.disputa.placarTexto()} ${p.jogadores[1].nome.toUpperCase()}`, p.disputa.morteSubita ? 'Morte súbita' : 'Disputa de pênaltis');
 
     // Resultado
     // No replay o letreiro sai da frente: fica só a faixa REPLAY.
@@ -962,14 +965,38 @@ class Jogo {
         },
       },
       qualidadeDoTempo,
+      /** Depuração visual: acesso à cena e à câmera. */
+      depuracao: () => ({ cena: j.cena, cams: j.cams }),
     };
   }
 }
 
-const jogo = new Jogo();
 declare global {
   interface Window {
     __marca: unknown;
   }
 }
-window.__marca = jogo.api();
+
+// Carrega a arte (com barra de progresso) e só então monta o jogo.
+{
+  const tela = document.getElementById('carregando')!;
+  const barra = tela.querySelector('i') as HTMLElement;
+  const texto = tela.querySelector('span') as HTMLElement;
+  carregarRecursos((f) => {
+    barra.style.width = `${Math.round(f * 100)}%`;
+    texto.textContent = `Preparando o estádio… ${Math.round(f * 100)}%`;
+  })
+    .then((r) => {
+      const jogo = new Jogo(r);
+      // ?qualidade=0|1|2 fixa o nível gráfico (os testes automáticos usam 0)
+      const q = new URLSearchParams(location.search).get('qualidade');
+      if (q !== null) jogo.cena.setQualidade(Math.max(0, Math.min(2, Number(q))) as Qualidade);
+      window.__marca = jogo.api();
+      tela.classList.add('sumir');
+      setTimeout(() => tela.remove(), 600);
+    })
+    .catch((e) => {
+      console.error(e);
+      texto.textContent = 'Não deu para carregar o estádio. Verifique a internet e recarregue a página.';
+    });
+}

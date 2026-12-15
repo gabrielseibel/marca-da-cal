@@ -13,7 +13,15 @@ export default defineConfig({
     baseURL: 'http://localhost:5190/marca-da-cal/',
     launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] },
   },
-  projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
+  projects: [
+    { name: 'chromium', use: { browserName: 'chromium' }, testIgnore: /desempenho/ },
+    // Desempenho com a placa de vídeo de verdade (Chrome instalado); WebGL por software não diz nada sobre fps.
+    {
+      name: 'gpu',
+      testMatch: /desempenho/,
+      use: { browserName: 'chromium', channel: 'chrome', launchOptions: { args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11'] } },
+    },
+  ],
   webServer: {
     command: 'npm run dev',
     url: 'http://localhost:5190/marca-da-cal/',

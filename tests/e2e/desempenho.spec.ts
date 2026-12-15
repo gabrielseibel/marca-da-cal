@@ -39,10 +39,10 @@ test('com a CPU 4x mais lenta o jogo continua jogável e o tempo do chute contin
     await page.evaluate(() => (window as any).__marca.proxima());
   }
   const e = await m();
-  console.log(`fps com CPU 4x lenta (WebGL por software): ${amostras.map((f) => f.toFixed(1)).join(', ')} · qualidade final ${e.qualidade} · quadro médio ${e.quadroMs.toFixed(0)} ms`);
+  console.log(`fps com CPU 4x lenta (GPU real): ${amostras.map((f) => f.toFixed(1)).join(', ')} · qualidade final ${e.qualidade} · quadro médio ${e.quadroMs.toFixed(0)} ms`);
   // O tempo do chute é medido no relógio do jogo, não depende dos quadros: continua "perfeito".
   expect(qualidades.every((q) => q === 'perfeito')).toBe(true);
-  // A redução automática de qualidade entrou em ação
-  expect(e.qualidade).toBeLessThan(2);
-  expect(e.placar[0] + e.placar[1]).toBeGreaterThanOrEqual(0);
+  // Jogável: pelo menos 30 quadros por segundo mesmo com a CPU 4x mais lenta
+  expect(Math.min(...amostras.slice(1))).toBeGreaterThan(30);
+  await page.screenshot({ path: `${dir}/final.png` });
 });

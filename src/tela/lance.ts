@@ -22,6 +22,7 @@ import {
   type Pose,
 } from './personagens';
 import { PROF_REDE_CHAO, PROF_REDE_TOPO } from './cena';
+import type { Recursos } from './recursos';
 
 const MEIA = CONFIG.campo.larguraGol / 2;
 const ALT = CONFIG.campo.alturaGol;
@@ -130,7 +131,7 @@ export interface Momento {
 export class Lance {
   readonly batedor: Boneco;
   readonly goleiro: Boneco;
-  readonly bola: THREE.Mesh;
+  readonly bola: THREE.Object3D;
   private traj: Trajetoria | null = null;
   private trajDe: Cobranca | null = null;
   private redeDisparada = new WeakSet<Cobranca>();
@@ -140,33 +141,13 @@ export class Lance {
   private giro = 0;
   private ultimoP = new THREE.Vector3();
 
-  constructor(cena: THREE.Scene) {
-    this.batedor = new Boneco({ camisa: '#ff5a4e', calcao: '#ffffff', meiao: '#ff5a4e' });
-    this.goleiro = new Boneco({ camisa: '#222', calcao: '#111', meiao: '#222', goleiro: true, pele: 2, cabelo: 1 });
-    const tex = (() => {
-      const c = document.createElement('canvas');
-      c.width = 128;
-      c.height = 64;
-      const g = c.getContext('2d')!;
-      g.fillStyle = '#ffffff';
-      g.fillRect(0, 0, 128, 64);
-      g.fillStyle = '#1f2a33';
-      for (let i = 0; i < 6; i++) {
-        g.beginPath();
-        const x = (i * 128) / 6 + 10,
-          y = i % 2 ? 18 : 46;
-        for (let k = 0; k < 5; k++) {
-          const a = (k / 5) * Math.PI * 2;
-          g.lineTo(x + Math.cos(a) * 9, y + Math.sin(a) * 9);
-        }
-        g.fill();
-      }
-      const t = new THREE.CanvasTexture(c);
-      t.colorSpace = THREE.SRGBColorSpace;
-      return t;
-    })();
-    this.bola = new THREE.Mesh(new THREE.IcosahedronGeometry(RB, 2), new THREE.MeshLambertMaterial({ map: tex, flatShading: true }));
-    this.bola.castShadow = true;
+  constructor(cena: THREE.Scene, r: Recursos) {
+    this.batedor = new Boneco(r.jogador, { camisa: '#ff5a4e', calcao: '#ffffff', meiao: '#ff5a4e', pele: 1, cabelo: 0, estilo: 0 });
+    this.goleiro = new Boneco(r.goleiro, { camisa: '#222', calcao: '#111', meiao: '#222', goleiro: true, pele: 2, cabelo: 1, estilo: 2 });
+    this.bola = r.bola.scene.clone();
+    this.bola.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.castShadow = true;
+    });
     cena.add(this.batedor.raiz, this.goleiro.raiz, this.bola);
   }
 

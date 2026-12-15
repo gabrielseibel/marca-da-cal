@@ -5,3 +5,4 @@ playwright-report
 tests/e2e/capturas
 *.local
 .env
+arte/saida
