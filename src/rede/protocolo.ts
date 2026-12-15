@@ -13,6 +13,8 @@ export interface Topo {
   placar: string;
   /** Texto curto do papel atual: "Você bate", "Você defende"… */
   papel: string;
+  /** Número da cobrança (para o controle saber que é uma tela nova). */
+  cobranca: number;
 }
 
 export interface OpcoesMenu {
