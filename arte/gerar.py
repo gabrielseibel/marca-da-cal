@@ -21,7 +21,7 @@ os.makedirs(SAIDA, exist_ok=True)
 random.seed(7)
 
 # Sol (mesma direção usada no three.js): vindo de trás do batedor, à direita, final de tarde.
-SOL_DIR_JOGO = Vector((0.42, 0.62, 0.66)).normalized()  # aponta DO chão PARA o sol (x, y, z do jogo)
+SOL_DIR_JOGO = Vector((0.36, 0.84, 0.42)).normalized()  # aponta DO chão PARA o sol (x, y, z do jogo)
 
 
 def T(x, y, z):
@@ -90,10 +90,10 @@ def aplicar_modificadores(ob):
         bpy.ops.object.modifier_apply(modifier=mod.name)
 
 
-def exportar(caminho, obs, cores_vertice=False):
+def exportar(caminho, obs, cores_vertice=False, normais=True):
     selecionar(obs)
     kw = dict(filepath=caminho, export_format='GLB', use_selection=True, export_apply=True, export_yup=True,
-              export_texcoords=True, export_normals=True, export_materials='EXPORT', export_extras=True,
+              export_texcoords=True, export_normals=normais, export_materials='EXPORT', export_extras=True,
               export_animations=False)
     try:
         bpy.ops.export_scene.gltf(**kw, export_vertex_color='ACTIVE' if cores_vertice else 'NONE')
@@ -413,6 +413,10 @@ def gerar_estadio():
     print('lugares', len(lugares), 'tris', sum(len(p.vertices) - 2 for p in estadio.data.polygons))
 
 
+# Luz do céu no bake e percentil usado para normalizar o lightmap
+ESCALA_CEU = 0.35
+PERCENTIL_LUZ = 96
+
 # Retângulo do chão coberto pela máscara de sombra: x0, z0, x1, z1 (jogo)
 CHAO = (-64.0, -44.0, 64.0, 150.0)
 
@@ -475,7 +479,7 @@ def configurar_ceu_e_sol():
     except Exception:
         pass
     nt.links.new(ceu.outputs['Color'], bg.inputs['Color'])
-    bg.inputs['Strength'].default_value = 0.35 if ok else 1.0
+    bg.inputs['Strength'].default_value = ESCALA_CEU if ok else 1.0
     nt.links.new(bg.outputs['Background'], out.inputs['Surface'])
     # Sol
     sol_d = bpy.data.lights.new('sol', 'SUN')
@@ -528,7 +532,7 @@ def assar(estadio, campo, tamanho=2048):
     sc.render.bake.use_pass_indirect = True
     bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=6, use_clear=True)
     a = np.array(img.pixels[:], dtype=np.float32).reshape(-1, 4)[:, :3].max(axis=1)
-    ref = float(np.percentile(a[a > 0.01], 96)) if np.any(a > 0.01) else 1.0
+    ref = float(np.percentile(a[a > 0.01], PERCENTIL_LUZ)) if np.any(a > 0.01) else 1.0
     escala = 0.92 / max(ref, 1e-4)
     salvar(img, 'estadio_luz', escala)
 
@@ -911,13 +915,13 @@ def gerar_torcedor():
     exportar(os.path.join(SAIDA, 'torcedor.glb'), [ob], cores_vertice=True)
 
 
-if 'estadio' in QUAIS:
+if __name__ == '__main__' and 'estadio' in QUAIS:
     gerar_estadio()
-if 'jogador' in QUAIS:
+if __name__ == '__main__' and 'jogador' in QUAIS:
     gerar_jogador(False)
     gerar_jogador(True)
-if 'bola' in QUAIS:
+if __name__ == '__main__' and 'bola' in QUAIS:
     gerar_bola()
-if 'torcedor' in QUAIS:
+if __name__ == '__main__' and 'torcedor' in QUAIS:
     gerar_torcedor()
 print('FIM')

@@ -4,7 +4,7 @@
 
 import type { Dificuldade, Modo, ResultadoCobranca, Zona } from '../jogo/tipos';
 
-export const VERSAO_PROTOCOLO = 2;
+export const VERSAO_PROTOCOLO = 3;
 
 /** Cabeçalho do controle: cor do time e placar resumido. */
 export interface Topo {
@@ -37,7 +37,8 @@ export type TelaControle =
   | { nome: 'mira'; mostrarAlvos: boolean; apontar: boolean }
   | { nome: 'contato'; apontar: boolean }
   /** `idealCel` está no relógio do celular. */
-  | { nome: 'balance'; idealCel: number; duracao: number; janela: number; mascadoApos: number }
+  /** paradinha: pode segurar para parar a corrida; efeitoNoGiro: o efeito vem do giro do pulso. */
+  | { nome: 'balance'; idealCel: number; duracao: number; janela: number; mascadoApos: number; paradinha: boolean; efeitoNoGiro: boolean }
   | { nome: 'goleiro' }
   | {
       nome: 'resultado';
@@ -62,7 +63,11 @@ export type DoControle =
   /** confirmar = false: posição ao vivo do ponto na bola (mostrada na TV). */
   | { t: 'contato'; cx: number; cy: number; confirmar?: boolean }
   /** `instante` no relógio do celular; a tela converte. */
-  | { t: 'chute'; instante: number; forca: number; mascado?: boolean; via: 'sensor' | 'toque' }
+  | { t: 'chute'; instante: number; forca: number; mascado?: boolean; via: 'sensor' | 'toque'; efeito?: { cx: number; cy: number } }
+  /** Segurou (inicio) ou soltou (fim) a paradinha. */
+  | { t: 'paradinha'; fase: 'inicio' | 'fim'; instante: number }
+  /** O que este celular sabe fazer (depois de ativar os sensores). */
+  | { t: 'capacidade'; sensor: boolean }
   | { t: 'mergulho'; zona: Zona; instante: number }
   | { t: 'menu'; acao: AcaoMenu; valor?: string }
   | { t: 'proxima' }

@@ -11,12 +11,14 @@ export interface InfoArte {
   /** Direção do sol (do chão para o sol) usada no bake. */
   sol: [number, number, number];
   lugares: number;
+  /** Medidas do campo do estádio (linha a linha). */
+  campo: { comprimento: number; largura: number };
 }
 
 export interface Recursos {
   estadio: GLTF;
-  jogador: GLTF;
-  goleiro: GLTF;
+  /** Jogador e goleiro no esqueleto do Mixamo, com todas as animações. */
+  atleta: GLTF;
   bola: GLTF;
   torcedor: GLTF;
   luzEstadio: THREE.Texture;
@@ -32,14 +34,13 @@ export async function carregarRecursos(aoProgredir: (fracao: number) => void): P
   const gerente = new THREE.LoadingManager();
   // Pesos aproximados (bytes) para a barra de progresso andar de forma honesta.
   const pesos: Record<string, number> = {
-    'estadio.glb': 530,
-    'estadio_luz.webp': 705,
-    'jogador.glb': 68,
-    'goleiro.glb': 70,
-    'bola.glb': 40,
+    'estadio.glb': 1884,
+    'estadio_luz.webp': 930,
+    'atleta.glb': 866,
+    'bola.glb': 36,
     'torcedor.glb': 4,
-    'campo_sombra.webp': 14,
-    'lugares.bin': 150,
+    'campo_sombra.webp': 12,
+    'lugares.bin': 264,
     'info.json': 1,
   };
   const total = Object.values(pesos).reduce((a, b) => a + b, 0);
@@ -74,10 +75,9 @@ export async function carregarRecursos(aoProgredir: (fracao: number) => void): P
         marcar(nome);
         return b;
       });
-  const [estadio, jogador, goleiro, bola, torcedor, luzEstadio, sombraChao, bin, info] = await Promise.all([
+  const [estadio, atleta, bola, torcedor, luzEstadio, sombraChao, bin, info] = await Promise.all([
     glb('estadio.glb'),
-    glb('jogador.glb'),
-    glb('goleiro.glb'),
+    glb('atleta.glb'),
     glb('bola.glb'),
     glb('torcedor.glb'),
     textura('estadio_luz.webp'),
@@ -96,5 +96,5 @@ export async function carregarRecursos(aoProgredir: (fracao: number) => void): P
     lugares[i + 3] = q[i + 3] / 1000;
     lugares[i + 4] = q[i + 4] / 1000;
   }
-  return { estadio, jogador, goleiro, bola, torcedor, luzEstadio, sombraChao, lugares, info };
+  return { estadio, atleta, bola, torcedor, luzEstadio, sombraChao, lugares, info };
 }

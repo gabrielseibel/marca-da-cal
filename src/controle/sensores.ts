@@ -10,6 +10,18 @@ export interface Balanco {
   pico: number;
   /** Força normalizada pela calibração (0 a 1,2). */
   forca: number;
+  /** Giro do pulso durante o balanço, em graus (+ = para a esquerda). */
+  torcao: number;
+  /** Componente vertical média do balanço (m/s², + = de baixo para cima). */
+  subida: number;
+}
+
+/** Dados extras de cada amostra para medir o efeito do balanço. */
+export interface ExtraBalanco {
+  /** Velocidade de giro em torno do eixo comprido do celular (graus/s, já com o sinal calibrado). */
+  giro: number;
+  /** Aceleração vertical na tela (m/s²). */
+  vertical: number;
 }
 
 /**
@@ -23,6 +35,8 @@ export class DetectorBalanco {
   private tMax = 0;
   private vMax = 0;
   private tFimRefratario = 0;
+  /** Últimas amostras (para integrar o giro desde um pouco antes do limiar). */
+  private hist: { t: number; giro: number; vertical: number }[] = [];
 
   constructor(public picoCalibrado: number = S.picoPadrao) {}
 
@@ -38,7 +52,9 @@ export class DetectorBalanco {
     this.estado = 'ocioso';
   }
 
-  alimentar(t: number, intensidade: number): Balanco | null {
+  alimentar(t: number, intensidade: number, extra?: ExtraBalanco): Balanco | null {
+    this.hist.push({ t, giro: extra?.giro ?? 0, vertical: extra?.vertical ?? 0 });
+    while (this.hist.length && this.hist[0].t < t - 600) this.hist.shift();
     if (this.estado === 'refratario') {
       if (t < this.tFimRefratario) return null;
       this.estado = 'ocioso';
@@ -60,7 +76,21 @@ export class DetectorBalanco {
     if (t - this.tInicio >= S.janelaPicoMs || passouPico) {
       this.estado = 'refratario';
       this.tFimRefratario = t + S.refratarioMs;
-      return { instante: this.tMax, pico: this.vMax, forca: this.forcaDe(this.vMax) };
+      // Giro e direção vertical do começo do movimento até agora
+      let torcao = 0;
+      let vSoma = 0;
+      let n = 0;
+      const desde = this.tInicio - 120;
+      for (let i = 1; i < this.hist.length; i++) {
+        const h = this.hist[i];
+        if (h.t < desde) continue;
+        torcao += h.giro * ((h.t - this.hist[i - 1].t) / 1000);
+        if (h.t <= this.tMax) {
+          vSoma += h.vertical;
+          n++;
+        }
+      }
+      return { instante: this.tMax, pico: this.vMax, forca: this.forcaDe(this.vMax), torcao, subida: n ? vSoma / n : 0 };
     }
     return null;
   }
@@ -121,7 +151,7 @@ export interface AmostraMovimento {
  * Sinal da aceleração. A especificação diz que parado e deitado o z vale +9,8; o Safari do iPhone
  * costuma mandar o contrário. Começa pelo palpite do aparelho e a calibração do goleiro confirma.
  */
-export const ajusteSinal = { inverter: /iPhone|iPad|iPod/.test(navigator.userAgent) };
+export const ajusteSinal = { inverter: /iPhone|iPad|iPod/.test(navigator.userAgent), giro: 1 };
 
 /** Escuta o DeviceMotion e entrega amostras completas. Devolve uma função para parar. */
 export function ouvirMovimento(cb: (a: AmostraMovimento) => void): () => void {

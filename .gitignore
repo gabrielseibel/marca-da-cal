@@ -6,3 +6,4 @@ tests/e2e/capturas
 *.local
 .env
 arte/saida
+arte/terceiros

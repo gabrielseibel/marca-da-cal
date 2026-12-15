@@ -33,5 +33,5 @@ L.forEach(([x, y, z, ry, sombra], i) => {
   buf.set([Math.round(x * 20), Math.round(y * 20), Math.round(z * 20), Math.round(ry * 1000), Math.round(sombra * 1000)], i * 5);
 });
 fs.writeFileSync(path.join(DESTINO, 'lugares.bin'), Buffer.from(buf.buffer));
-fs.writeFileSync(path.join(DESTINO, 'info.json'), JSON.stringify({ luz: dados.luz, chao: dados.chao, sol: dados.sol, lugares: L.length }));
+fs.writeFileSync(path.join(DESTINO, 'info.json'), JSON.stringify({ luz: dados.luz, chao: dados.chao, sol: dados.sol, campo: dados.campo, lugares: L.length }));
 console.log(`lugares: ${L.length} → ${(buf.byteLength / 1024).toFixed(0)} KB`);

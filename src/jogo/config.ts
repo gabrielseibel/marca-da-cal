@@ -60,6 +60,24 @@ export const CONFIG = {
     margemEspalmar: 1.0, // até aqui espalma pra fora
     margemTocouEntrou: 1.12, // até aqui encosta, mas a bola entra
     esperaDecisaoMs: 150, // folga de rede para o mergulho atrasado chegar
+    caiuAntesMs: 900, // pulou mais de 0,9 s antes do contato: já está caído quando a bola chega…
+    alcanceCaiuAntes: 0.45, // …e só alcança 45%
+  },
+
+  paradinha: {
+    maxMs: 1200, // segurar mais que isso solta sozinho
+    ateAntesDoIdealMs: 350, // só dá para parar antes do último passo
+    // Chance do goleiro CPU cair na paradinha (pular no tempo original)
+    enganaGoleiro: { facil: 0.65, medio: 0.45, dificil: 0.25 },
+    // Batedor CPU que faz paradinha (contra goleiro humano)
+    chanceCpu: { facil: 0.05, medio: 0.12, dificil: 0.22 },
+  },
+
+  efeito: {
+    grausCurvaMax: 35, // giro do pulso (graus) durante o balanço para a curva máxima
+    zonaMortaCurva: 0.25,
+    subidaMax: 12, // m/s² de componente vertical do balanço para "por baixo da bola" máximo
+    zonaMortaAltura: 0.3,
   },
 
   cpu: {

@@ -1,4 +1,4 @@
-// Personagens: modelo do Blender com esqueleto, animado por poses procedurais.
+// Personagens: corpo próprio no esqueleto do Mixamo, animado pelos clipes do Mixamo (e poses procedurais por cima).
 // O boneco olha para +z no espaço local; a esquerda dele fica em +x.
 
 import * as THREE from 'three';
@@ -63,8 +63,15 @@ export interface Visual {
   estilo?: number;
 }
 
-/** Altura dos quadris no modelo do Blender. */
-const QUADRIL = 0.92;
+/** Uma camada de animação: clipe, tempo (s) e peso. */
+export interface Camada {
+  clipe: string;
+  t: number;
+  peso: number;
+}
+
+/** Nomes dos ossos do Mixamo (o carregador do three tira o ":" de "mixamorig:Hips"). */
+const O = (n: string) => 'mixamorig' + n;
 
 interface Repouso {
   osso: THREE.Object3D;
@@ -74,63 +81,77 @@ interface Repouso {
 }
 
 /**
- * Jogador do Blender (malha com esqueleto). As poses do jogo são escritas como se cada articulação
- * tivesse os eixos do corpo (x = esquerda, y = cima, z = frente); aqui convertemos para o referencial
- * de repouso de cada osso: q = local · (W⁻¹ · R · W).
+ * Atleta do Blender (malha com o esqueleto do Mixamo) animado pelos clipes do Mixamo.
+ * O tempo de cada clipe é dado pelo jogo (não corre sozinho): assim o replay desenha o mesmo lance.
+ * O espaço do clipe: o atleta olha para +z e a esquerda dele é +x. `raiz` posiciona/gira esse espaço no mundo.
  */
-export class Boneco {
-  /** Posição dos quadris no mundo; girar este grupo gira o corpo inteiro (mergulho). */
+export class Atleta {
   readonly raiz = new THREE.Group();
-  readonly maoE = new THREE.Object3D();
-  readonly maoD = new THREE.Object3D();
-  private ossos = new Map<string, Repouso>();
+  private modelo: THREE.Object3D;
+  private mixer: THREE.AnimationMixer;
+  private acoes = new Map<string, THREE.AnimationAction>();
+  readonly clipes = new Map<string, THREE.AnimationClip>();
   private mats = new Map<string, THREE.MeshStandardMaterial>();
+  private ossos = new Map<string, Repouso>();
+  /** Matriz que leva deslocamentos do espaço do clipe para o espaço local do quadril (cm do Mixamo). */
+  private paraLocalQuadril = new THREE.Matrix3();
   private qR = new THREE.Quaternion();
   private qT = new THREE.Quaternion();
   private eR = new THREE.Euler();
 
-  constructor(modelo: GLTF, v: Visual) {
-    const cena = cloneSkeleton(modelo.scene);
-    cena.position.y = -QUADRIL;
-    this.raiz.add(cena);
+  constructor(gltf: GLTF, v: Visual) {
+    this.modelo = cloneSkeleton(gltf.scene);
+    this.raiz.add(this.modelo);
+    const corpo = v.goleiro ? 'goleiro_corpo' : 'jogador_corpo';
     const estilo = ESTILOS_CABELO[(v.estilo ?? 0) % ESTILOS_CABELO.length];
-    cena.traverse((o) => {
+    this.modelo.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.isMesh) {
-        m.castShadow = true;
-        m.frustumCulled = false;
-        const trocar = (mat: THREE.Material) => {
-          const c = (mat as THREE.MeshStandardMaterial).clone();
-          c.envMapIntensity = 0.7;
-          this.mats.set(c.name, c);
-          return c;
-        };
-        m.material = Array.isArray(m.material) ? m.material.map(trocar) : trocar(m.material);
-        if (o.name.startsWith('cabelo_')) o.visible = o.name === estilo;
-      }
+      if (!m.isMesh) return;
+      m.castShadow = true;
+      m.frustumCulled = false;
+      // O nome do corpo fica no grupo pai (uma malha por material)
+      const dono = [o.name, o.parent?.name ?? ''].find((n) => n.startsWith('jogador_corpo') || n.startsWith('goleiro_corpo') || n.startsWith('cabelo_'));
+      if (dono?.startsWith('cabelo_')) o.visible = dono.startsWith(estilo);
+      else if (dono) o.visible = dono.startsWith(corpo);
+      if (!o.visible) return;
+      const trocar = (mat: THREE.Material) => {
+        const c = (mat as THREE.MeshStandardMaterial).clone();
+        c.envMapIntensity = 0.6;
+        this.mats.set(c.name, c);
+        return c;
+      };
+      m.material = Array.isArray(m.material) ? m.material.map(trocar) : trocar(m.material);
     });
+    this.mixer = new THREE.AnimationMixer(this.modelo);
+    for (const c of gltf.animations) this.registrarClipe(c);
+
+    // Repouso dos ossos usados nas poses procedurais (comemoração/lamento)
     this.raiz.updateMatrixWorld(true);
-    const qRaiz = this.raiz.getWorldQuaternion(new THREE.Quaternion()).invert();
-    for (const nome of ['tronco', 'cabeca', 'ombroE', 'ombroD', 'cotE', 'cotD', 'coxaE', 'coxaD', 'joeE', 'joeD']) {
-      const osso = cena.getObjectByName(nome);
-      if (!osso) throw new Error(`Osso ${nome} não encontrado no modelo`);
-      const mundo = qRaiz.clone().multiply(osso.getWorldQuaternion(new THREE.Quaternion()));
-      this.ossos.set(nome, { osso, local: osso.quaternion.clone(), mundo, inv: mundo.clone().invert() });
+    for (const n of ['Spine1', 'Head', 'LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm', 'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'Hips', 'LeftHand', 'RightHand', 'RightToeBase']) {
+      const osso = this.modelo.getObjectByName(O(n));
+      if (!osso) throw new Error(`osso ${n} não encontrado`);
+      const mundo = osso.getWorldQuaternion(new THREE.Quaternion());
+      this.ossos.set(n, { osso, local: osso.quaternion.clone(), mundo, inv: mundo.clone().invert() });
     }
-    // Pontos das mãos (para a bola encaixar no "agarrou")
-    for (const [lado, s, mao] of [
-      ['E', 1, this.maoE],
-      ['D', -1, this.maoD],
-    ] as const) {
-      const cot = this.ossos.get(`cot${lado}`)!.osso;
-      const p = new THREE.Vector3(s * 0.3, 0.82, 0.02);
-      cena.localToWorld(p);
-      cot.worldToLocal(p);
-      mao.position.copy(p);
-      cot.add(mao);
-    }
-    this.setVisual({ ...v, pele: v.pele ?? 1, cabelo: v.cabelo ?? 0 } as Visual);
-    this.aplicar(POSE_ZERO);
+    const quadril = this.ossos.get('Hips')!.osso;
+    const m = new THREE.Matrix4().copy(quadril.parent!.matrixWorld).invert();
+    this.paraLocalQuadril.setFromMatrix4(m);
+    this.setVisual({ ...v, pele: v.pele ?? 1, cabelo: v.cabelo ?? 0 });
+  }
+
+  /** Registra (ou substitui) um clipe e cria a ação dele. */
+  registrarClipe(c: THREE.AnimationClip) {
+    this.clipes.set(c.name, c);
+    const a = this.mixer.clipAction(c);
+    a.setLoop(THREE.LoopOnce, 1);
+    a.clampWhenFinished = true;
+    a.enabled = false;
+    a.play();
+    this.acoes.set(c.name, a);
+  }
+
+  duracao(clipe: string) {
+    return this.clipes.get(clipe)!.duration;
   }
 
   setVisual(v: Partial<Visual>) {
@@ -139,39 +160,109 @@ export class Boneco {
     if (v.calcao) cor('calcao', v.calcao);
     if (v.meiao) cor('meiao', v.meiao);
     if (v.pele !== undefined) cor('pele', PELES[v.pele % PELES.length]);
-    if (v.cabelo !== undefined) {
-      cor('cabelo', CABELOS[v.cabelo % CABELOS.length]);
+    if (v.cabelo !== undefined) cor('cabelo', CABELOS[v.cabelo % CABELOS.length]);
+  }
+
+  /** Aplica as camadas de animação (pesos somando 1) no tempo dado. */
+  amostrar(camadas: Camada[]) {
+    for (const a of this.acoes.values()) a.enabled = false;
+    for (const c of camadas) {
+      const a = this.acoes.get(c.clipe);
+      if (!a || c.peso <= 0.001) continue;
+      a.enabled = true;
+      a.setEffectiveWeight(c.peso);
+      a.time = Math.max(0, Math.min(c.t, this.duracao(c.clipe)));
     }
+    this.mixer.update(0);
   }
 
-  private girar(nome: string, x: number, y: number, z: number) {
-    const r = this.ossos.get(nome)!;
-    this.qR.setFromEuler(this.eR.set(x, y, z));
-    // W⁻¹ · R · W, depois aplicado sobre a rotação local de repouso
-    this.qT.copy(r.inv).multiply(this.qR).multiply(r.mundo);
-    r.osso.quaternion.copy(r.local).multiply(this.qT);
+  /** Posição de um osso no mundo (Hips, LeftHand, RightHand, RightToeBase…). */
+  osso(nome: string, alvo = new THREE.Vector3()) {
+    return this.ossos.get(nome)!.osso.getWorldPosition(alvo);
   }
 
-  aplicar(p: Pose) {
-    this.girar('tronco', p.inclinaX, p.troncoY, p.troncoZ);
-    this.girar('cabeca', p.cabecaX, 0, 0);
-    this.girar('ombroE', p.bracoEX, 0, p.bracoEZ - 0.1);
-    this.girar('ombroD', p.bracoDX, 0, p.bracoDZ + 0.1);
-    this.girar('cotE', -p.cotoveloE, 0, 0);
-    this.girar('cotD', -p.cotoveloD, 0, 0);
-    this.girar('coxaE', p.pernaEX, 0, p.pernaEZ);
-    this.girar('coxaD', p.pernaDX, 0, p.pernaDZ);
-    this.girar('joeE', p.joelhoE, 0, 0);
-    this.girar('joeD', p.joelhoD, 0, 0);
-  }
-
-  /** Posição de uma mão no mundo. */
   mao(lado: 'E' | 'D', alvo = new THREE.Vector3()) {
-    return (lado === 'E' ? this.maoE : this.maoD).getWorldPosition(alvo);
+    return this.osso(lado === 'E' ? 'LeftHand' : 'RightHand', alvo);
+  }
+
+  /**
+   * Cria uma cópia do clipe com o quadril deslocado (em metros, no espaço do clipe) e/ou com o avanço
+   * para a frente (z) escalado — para emendar clipes sem "pulo" e segurar o goleiro perto da linha.
+   */
+  derivarClipe(base: string, nome: string, deslocamento: THREE.Vector3, escalaZ = 1) {
+    const c = this.clipes.get(base)!.clone();
+    c.name = nome;
+    const trilha = c.tracks.find((t) => t.name.endsWith('Hips.position'));
+    if (trilha) {
+      const v = trilha.values;
+      const d = deslocamento.clone().applyMatrix3(this.paraLocalQuadril);
+      // eixo "para a frente" do clipe no espaço local do quadril
+      const frente = new THREE.Vector3(0, 0, 1).applyMatrix3(this.paraLocalQuadril).normalize();
+      const z0 = new THREE.Vector3(v[0], v[1], v[2]).dot(frente);
+      for (let i = 0; i < v.length; i += 3) {
+        const p = new THREE.Vector3(v[i], v[i + 1], v[i + 2]);
+        if (escalaZ !== 1) {
+          const z = p.dot(frente);
+          p.addScaledVector(frente, (z - z0) * (escalaZ - 1));
+        }
+        p.add(d);
+        v[i] = p.x;
+        v[i + 1] = p.y;
+        v[i + 2] = p.z;
+      }
+    }
+    this.registrarClipe(c);
+    return c;
+  }
+
+  /**
+   * Amostra um clipe "a seco" (sem mexer na raiz) e devolve a posição de ossos no espaço do clipe.
+   * Usado para medir onde ficam o quadril, as mãos e o pé em quadros-chave.
+   */
+  medir(clipe: string, t: number, ossos: string[]): THREE.Vector3[] {
+    const pos = this.raiz.position.clone();
+    const rot = this.raiz.quaternion.clone();
+    const esc = this.raiz.scale.clone();
+    this.raiz.position.set(0, 0, 0);
+    this.raiz.quaternion.identity();
+    this.raiz.scale.set(1, 1, 1);
+    this.amostrar([{ clipe, t, peso: 1 }]);
+    this.raiz.updateMatrixWorld(true);
+    const out = ossos.map((n) => this.osso(n));
+    this.raiz.position.copy(pos);
+    this.raiz.quaternion.copy(rot);
+    this.raiz.scale.copy(esc);
+    this.raiz.updateMatrixWorld(true);
+    return out;
+  }
+
+  private girar(nome: string, R: THREE.Quaternion, peso: number) {
+    const r = this.ossos.get(nome)!;
+    // W⁻¹ · R · W sobre a rotação local de repouso; depois mistura com o que a animação já pôs
+    this.qT.copy(r.inv).multiply(R).multiply(r.mundo);
+    const alvo = r.local.clone().multiply(this.qT);
+    r.osso.quaternion.slerp(alvo, peso);
+  }
+
+  /** Pose procedural (comemorar, lamentar) por cima da animação, com peso 0–1. Só tronco, cabeça e braços. */
+  sobrepor(p: Pose, peso: number) {
+    if (peso <= 0.001) return;
+    const q = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(this.eR.set(x, y, z));
+    this.girar('Spine1', q(p.inclinaX, p.troncoY, p.troncoZ), peso);
+    this.girar('Head', q(p.cabecaX, 0, 0), peso);
+    // Na pose T os braços estão na horizontal: primeiro baixa o braço, depois aplica a pose
+    const baixaE = q(0, 0, -Math.PI / 2);
+    const baixaD = q(0, 0, Math.PI / 2);
+    this.girar('LeftArm', q(p.bracoEX, 0, p.bracoEZ).multiply(baixaE), peso);
+    this.girar('RightArm', q(p.bracoDX, 0, p.bracoDZ).multiply(baixaD), peso);
+    this.girar('LeftForeArm', q(0, -p.cotoveloE, 0), peso);
+    this.girar('RightForeArm', q(0, p.cotoveloD, 0), peso);
+    this.qR.identity();
   }
 }
 
-// ------------------------------------------------------------------ poses prontas
+// ------------------------------------------------------------------ poses prontas (usadas por cima da animação)
+
 
 const S = Math.sin;
 

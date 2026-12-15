@@ -57,6 +57,19 @@ export const ROTULO_EFEITO: Record<Efeito, string> = {
   cavadinha: 'Cavadinha',
 };
 
+/**
+ * Efeito escolhido pelo movimento do balanço (sem tocar na bola):
+ * giro do pulso (graus, + = para a esquerda) → curva; componente vertical (m/s², + = de baixo para cima) → bola por baixo.
+ */
+export function efeitoDoBalanco(torcaoGraus: number, subida: number): Contato {
+  const E = CONFIG.efeito;
+  let cx = Math.max(-1, Math.min(1, torcaoGraus / E.grausCurvaMax));
+  let cy = Math.max(-1, Math.min(1, -subida / E.subidaMax));
+  if (Math.abs(cx) < E.zonaMortaCurva) cx = 0;
+  if (Math.abs(cy) < E.zonaMortaAltura) cy = 0;
+  return { cx, cy };
+}
+
 export function qualidadeDoTempo(dtMs: number, mascado = false): QualidadeTempo {
   if (mascado) return 'mascado';
   const a = Math.abs(dtMs);
@@ -213,6 +226,7 @@ export function dentroDoGol(p: PontoGol) {
 
 export function fatorTempoGoleiro(dtMs: number | null): { fator: number; adiantado: boolean; parado: boolean; atrasado: boolean } {
   if (dtMs === null) return { fator: 0.7, adiantado: false, parado: true, atrasado: false };
+  if (dtMs < -G.caiuAntesMs) return { fator: G.alcanceCaiuAntes, adiantado: true, parado: false, atrasado: false };
   if (dtMs < -G.janelaIdealAntesMs) return { fator: 1, adiantado: true, parado: false, atrasado: false };
   if (dtMs <= 0) return { fator: 1, adiantado: false, parado: false, atrasado: false };
   if (dtMs <= G.toleranciaAtrasoMs) return { fator: G.alcanceAtrasado, adiantado: false, parado: false, atrasado: true };

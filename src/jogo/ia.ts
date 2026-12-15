@@ -27,6 +27,8 @@ export interface PlanoBatedor {
   forca: number;
   /** Atraso/adiantamento do chute em relação ao ideal (ms). */
   dtMs: number;
+  /** Paradinha: começa este tanto antes do ideal e dura `duracao` ms. */
+  paradinha?: { antes: number; duracao: number };
 }
 
 type Canto = 'baixo' | 'alto' | 'meiaAltura' | 'centro' | 'cavadinha';
@@ -67,7 +69,8 @@ export function planejarBatedorCpu(dif: Dificuldade, r: Aleatorio): PlanoBatedor
     if (r() < 0.5) forca = entre(r, 0.95, 1.15);
     else dtMs = (r() < 0.5 ? -1 : 1) * entre(r, 200, 300);
   }
-  return { alvo, contato, forca, dtMs };
+  const paradinha = r() < CONFIG.paradinha.chanceCpu[dif] ? { antes: entre(r, 450, 750), duracao: entre(r, 350, 800) } : undefined;
+  return { alvo, contato, forca, dtMs, paradinha };
 }
 
 /** O goleiro saiu cedo: o batedor CPU troca para o lado oposto? */

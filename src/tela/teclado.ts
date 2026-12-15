@@ -16,6 +16,7 @@ export interface AcoesTeclado {
   /** instante = performance.now() */
   chutar(instante: number, forca: number): void;
   mergulhar(z: Zona, instante: number): void;
+  paradinha(inicio: boolean, instante: number): void;
   proxima(): void;
 }
 
@@ -110,6 +111,11 @@ export class ControleTeclado {
     const alvo = e.target as HTMLElement;
     if (alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'BUTTON') && e.code === 'Space') return;
     const agora = performance.now();
+    if (this.papel === 'balance' && e.code === 'KeyP' && !e.repeat) {
+      e.preventDefault();
+      this.a.paradinha(desceu, agora);
+      return;
+    }
     if (this.papel === 'balance' && e.code === 'Space') {
       e.preventDefault();
       if (desceu && !e.repeat && this.segurando === null && !this.chutou) this.segurando = agora;

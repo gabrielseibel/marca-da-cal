@@ -45,6 +45,8 @@ export interface Cobranca {
   planoCpuGoleiro: { zona: Zona; instante: number; leu: boolean } | null;
   planoCpuBatedor: PlanoBatedor | null;
   trocouCanto: boolean;
+  /** Paradinha do batedor: pausa a corrida; `fim` null = ainda segurando. */
+  paradinha: { inicio: number; fim: number | null; goleiroEnganado: boolean } | null;
   desfecho: Desfecho | null;
   repetir: boolean;
   repeticoes: number;
@@ -58,6 +60,7 @@ export type EventoPartida =
   | { tipo: 'apito' }
   | { tipo: 'chute'; forca: number }
   | { tipo: 'mergulho'; zona: Zona }
+  | { tipo: 'paradinha'; parado: boolean }
   | { tipo: 'desfecho'; desfecho: Desfecho }
   | { tipo: 'resultado'; resultado: ResultadoCobranca; repetir: boolean }
   | { tipo: 'fim' };
@@ -133,6 +136,7 @@ export class Partida {
       planoCpuGoleiro: null,
       planoCpuBatedor: null,
       trocouCanto: false,
+      paradinha: null,
       desfecho: null,
       repetir: false,
       repeticoes,
@@ -165,15 +169,59 @@ export class Partida {
     return true;
   }
 
-  /** Balanço do batedor humano. `instante` já convertido para o relógio do jogo. */
-  chutar(instante: number, forca: number, mascado = false) {
+  /** Pula a etapa de tocar na bola (o efeito virá do giro do pulso no balanço). */
+  pularContato(t: number) {
+    if (this.fase !== 'CONTATO' || this.ehCpu(this.batedor)) return false;
+    return this.definirContato({ cx: 0, cy: 0 }, t);
+  }
+
+  /** Balanço do batedor humano. `instante` já convertido para o relógio do jogo. `efeito` vem do giro do pulso. */
+  chutar(instante: number, forca: number, mascado = false, efeito?: Contato) {
     const c = this.cobranca;
     if (this.fase !== 'CORRIDA' || c.chute || this.ehCpu(this.batedor) || c.ideal === null) return false;
     // Balanço antes do apito não conta.
     if (instante < (c.inicioCorrida ?? 0)) return false;
+    // Balançou ainda segurando a paradinha: a paradinha acaba ali.
+    if (c.paradinha && c.paradinha.fim === null) this.soltarParadinha(instante);
+    if (efeito) c.contato = { cx: efeito.cx, cy: efeito.cy };
     c.chute = { instante, forca, mascado };
     this.eventos.push({ tipo: 'chute', forca });
     return true;
+  }
+
+  /** Batedor humano começou a paradinha (segurando o dedo na tela). */
+  iniciarParadinha(instante: number) {
+    const c = this.cobranca;
+    if (this.fase !== 'CORRIDA' || c.chute || c.paradinha || c.ideal === null || this.ehCpu(c.batedor)) return false;
+    return this.comecarParadinha(instante);
+  }
+
+  /** Batedor humano soltou a paradinha. */
+  terminarParadinha(instante: number) {
+    const c = this.cobranca;
+    if (!c.paradinha || c.paradinha.fim !== null || this.ehCpu(c.batedor)) return false;
+    this.soltarParadinha(instante);
+    return true;
+  }
+
+  private comecarParadinha(instante: number) {
+    const c = this.cobranca;
+    if (instante > c.ideal! - CONFIG.paradinha.ateAntesDoIdealMs || instante < c.inicioCorrida!) return false;
+    const enganado = !this.semGoleiro && this.ehCpu(c.goleiro) && this.r() < CONFIG.paradinha.enganaGoleiro[this.dificuldade];
+    c.paradinha = { inicio: instante, fim: null, goleiroEnganado: enganado };
+    this.eventos.push({ tipo: 'paradinha', parado: true });
+    return true;
+  }
+
+  private soltarParadinha(instante: number) {
+    const c = this.cobranca;
+    const pd = c.paradinha!;
+    const dur = Math.max(0, Math.min(CONFIG.paradinha.maxMs, instante - pd.inicio));
+    pd.fim = pd.inicio + dur;
+    c.ideal! += dur;
+    // Goleiro CPU que não caiu na paradinha espera o batedor voltar a correr.
+    if (c.planoCpuGoleiro && !c.mergulho && !pd.goleiroEnganado) c.planoCpuGoleiro.instante += dur;
+    this.eventos.push({ tipo: 'paradinha', parado: false });
   }
 
   /** Mergulho do goleiro humano. */
@@ -257,16 +305,24 @@ export class Partida {
 
   private atualizarCorrida(t: number) {
     const c = this.cobranca;
+    const pd = c.paradinha;
+    // Paradinha que passou do limite solta sozinha
+    if (pd && pd.fim === null && t - pd.inicio >= CONFIG.paradinha.maxMs) this.soltarParadinha(pd.inicio + CONFIG.paradinha.maxMs);
+    // Batedor CPU fazendo paradinha
+    const pbp = c.planoCpuBatedor?.paradinha;
+    if (pbp && !c.paradinha && !c.chute && t >= c.ideal! - pbp.antes) this.comecarParadinha(t);
+    if (pbp && c.paradinha && c.paradinha.fim === null && this.ehCpu(c.batedor) && t >= c.paradinha.inicio + pbp.duracao) this.soltarParadinha(t);
+    const parado = !!c.paradinha && c.paradinha.fim === null;
     const ideal = c.ideal!;
-    // Goleiro CPU mergulha no instante planejado
+    // Goleiro CPU mergulha no instante planejado (se não caiu na paradinha, espera)
     const pg = c.planoCpuGoleiro;
-    if (pg && !c.mergulho && t >= pg.instante) {
+    if (pg && !c.mergulho && t >= pg.instante && !(parado && !c.paradinha!.goleiroEnganado)) {
       c.mergulho = { zona: pg.zona, instante: pg.instante };
       this.eventos.push({ tipo: 'mergulho', zona: pg.zona });
     }
     // Batedor CPU
     const pb = c.planoCpuBatedor;
-    if (pb && !c.chute) {
+    if (pb && !c.chute && !parado) {
       const inst = ideal + pb.dtMs;
       if (t >= inst) {
         c.chute = { instante: inst, forca: pb.forca, mascado: false };
@@ -274,7 +330,7 @@ export class Partida {
       }
     }
     // Ninguém balançou: chute mascado (com folga para a mensagem do celular chegar)
-    if (!c.chute && t >= ideal + CH.mascadoAposMs + 500) {
+    if (!c.chute && !parado && t >= ideal + CH.mascadoAposMs + 500) {
       c.chute = { instante: ideal + CH.mascadoAposMs, forca: CH.forcaMascado, mascado: true };
       this.eventos.push({ tipo: 'chute', forca: CH.forcaMascado });
     }

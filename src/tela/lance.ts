@@ -4,23 +4,11 @@
 import * as THREE from 'three';
 import { CONFIG } from '../jogo/config';
 import { centroZona, alcanceZona, ladoZona } from '../jogo/chute';
+import type { Zona } from '../jogo/tipos';
 import { montarTrajetoria, posicaoEm, velocidadeEm, tempoNoPlanoZ, GRAVIDADE, type Trajetoria, type V3 } from '../jogo/trajetoria';
 import type { Cobranca } from '../jogo/partida';
 import { ehGol } from '../jogo/tipos';
-import {
-  Boneco,
-  misturar,
-  poseChute,
-  poseComemora,
-  poseCorrida,
-  poseFirmeMeio,
-  poseGoleiroPronto,
-  poseLamenta,
-  poseMergulho,
-  poseParado,
-  posePuloMeio,
-  type Pose,
-} from './personagens';
+import { Atleta, poseComemora, poseLamenta, type Camada } from './personagens';
 import { PROF_REDE_CHAO, PROF_REDE_TOPO } from './cena';
 import type { Recursos } from './recursos';
 
@@ -28,15 +16,8 @@ const MEIA = CONFIG.campo.larguraGol / 2;
 const ALT = CONFIG.campo.alturaGol;
 const RB = CONFIG.campo.raioBola;
 const MARCA = CONFIG.campo.distanciaMarca;
-const Z_GOLEIRO = 0.35;
-const DUR_MERGULHO = 430;
-
-export const INICIO_BATEDOR = new THREE.Vector3(-1.2, 0, MARCA + 2.9);
-export const CONTATO_BATEDOR = new THREE.Vector3(-0.16, 0, MARCA + 0.52);
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-const suave = (t: number) => t * t * (3 - 2 * t);
-const saida = (t: number) => 1 - (1 - t) * (1 - t);
 
 // ------------------------------------------------------------------ física simples depois do evento
 
@@ -128,9 +109,29 @@ export interface Momento {
   replay: boolean;
 }
 
+/** Contato do pé com a bola no clipe "chute" (quadro 23,6 a 30 qps) e onde a bola fica, no espaço do clipe. */
+const T_CONTATO = 0.753;
+const BOLA_NO_CLIPE = new THREE.Vector3(-1.06, RB, 2.62);
+/** Enquanto o balanço não chega, o batedor segura um pouco antes de armar o chute. */
+const T_SEGURA = 0.6;
+/** Goleiro: linha de partida (z do quadril) e quanto do avanço para a frente dos clipes é mantido. */
+const Z_GOLEIRO_BASE = 0.1;
+const AVANCO_GOLEIRO = 0.3;
+/** Do começo do mergulho até as mãos chegarem (s). */
+const DUR_MERGULHO = 0.42;
+
+interface ClipeDefesa {
+  clipe: string;
+  lancamento: number;
+  alcance: number;
+  espelhar: boolean;
+}
+
+const smooth = (t: number) => t * t * (3 - 2 * t);
+
 export class Lance {
-  readonly batedor: Boneco;
-  readonly goleiro: Boneco;
+  readonly batedor: Atleta;
+  readonly goleiro: Atleta;
   readonly bola: THREE.Object3D;
   private traj: Trajetoria | null = null;
   private trajDe: Cobranca | null = null;
@@ -140,15 +141,90 @@ export class Lance {
   private traveDisparada = new WeakSet<Cobranca>();
   private giro = 0;
   private ultimoP = new THREE.Vector3();
+  /** Clipes de corrida emendados no chute, por duração da corrida (ms). */
+  private corridas = new Map<number, { corrida: string; espera: string }>();
+  /** Mãos no quadro de alcance de cada clipe de defesa (espaço do clipe). */
+  private maosNoAlcance = new Map<string, THREE.Vector3>();
 
   constructor(cena: THREE.Scene, r: Recursos) {
-    this.batedor = new Boneco(r.jogador, { camisa: '#ff5a4e', calcao: '#ffffff', meiao: '#ff5a4e', pele: 1, cabelo: 0, estilo: 0 });
-    this.goleiro = new Boneco(r.goleiro, { camisa: '#222', calcao: '#111', meiao: '#222', goleiro: true, pele: 2, cabelo: 1, estilo: 2 });
+    this.batedor = new Atleta(r.atleta, { camisa: '#ff5a4e', calcao: '#ffffff', meiao: '#ff5a4e', pele: 1, cabelo: 0, estilo: 0 });
+    this.goleiro = new Atleta(r.atleta, { camisa: '#222', calcao: '#111', meiao: '#222', goleiro: true, pele: 2, cabelo: 1, estilo: 2 });
     this.bola = r.bola.scene.clone();
     this.bola.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) o.castShadow = true;
     });
     cena.add(this.batedor.raiz, this.goleiro.raiz, this.bola);
+
+    // Batedor olha para o gol (−z); a raiz põe a bola do clipe exatamente na marca do pênalti.
+    this.batedor.raiz.rotation.y = Math.PI;
+    this.batedor.raiz.position.set(BOLA_NO_CLIPE.x, 0, MARCA + BOLA_NO_CLIPE.z);
+
+    // Goleiro: clipes de defesa com o avanço para a frente reduzido (fica perto da linha)
+    for (const [base, nome] of [
+      ['gol_mergulho_alto', 'def_alto'],
+      ['gol_mergulho_baixo', 'def_baixo'],
+      ['gol_pega', 'def_pega'],
+      ['gol_pega_alto', 'def_pega_alto'],
+      ['gol_pega_baixo', 'def_pega_baixo'],
+    ] as const)
+      this.goleiro.derivarClipe(base, nome, new THREE.Vector3(), AVANCO_GOLEIRO);
+    for (const d of this.defesas()) {
+      const [e, dd] = this.goleiro.medir(d.clipe, d.alcance, ['LeftHand', 'RightHand']);
+      this.maosNoAlcance.set(d.clipe, e.add(dd).multiplyScalar(0.5));
+    }
+    this.goleiro.raiz.position.set(0, 0, Z_GOLEIRO_BASE);
+  }
+
+  private defesas(): ClipeDefesa[] {
+    return [
+      { clipe: 'def_alto', lancamento: 12 / 30, alcance: 31 / 30, espelhar: false },
+      { clipe: 'def_baixo', lancamento: 14 / 30, alcance: 40 / 30, espelhar: false },
+      { clipe: 'def_pega', lancamento: 2 / 30, alcance: 13 / 30, espelhar: false },
+      { clipe: 'def_pega_alto', lancamento: 9 / 30, alcance: 25 / 30, espelhar: false },
+      { clipe: 'def_pega_baixo', lancamento: 11 / 30, alcance: 23 / 30, espelhar: false },
+    ];
+  }
+
+  /** Clipe de defesa para a zona. O "alto" do Mixamo pula para a direita do goleiro; o "baixo", para a esquerda. */
+  private defesaPara(zona: Zona, alturaBola: number): ClipeDefesa {
+    const [alto, baixo, pega, pegaAlto, pegaBaixo] = this.defesas();
+    switch (zona) {
+      case 'alto-dir':
+        return alto;
+      case 'alto-esq':
+        return { ...alto, espelhar: true };
+      case 'baixo-esq':
+        return baixo;
+      case 'baixo-dir':
+        return { ...baixo, espelhar: true };
+      case 'meio-alto':
+        return pegaAlto;
+      default:
+        return alturaBola < 0.55 ? pegaBaixo : pega;
+    }
+  }
+
+  /** Clipes de corrida e de espera emendados no chute para uma duração de corrida. */
+  private corridaPara(durMs: number) {
+    const dj = Math.max(250, Math.round(durMs - T_CONTATO * 1000));
+    let c = this.corridas.get(dj);
+    if (!c) {
+      const b = this.batedor;
+      const [quadrilChute] = b.medir('chute', 0, ['Hips']);
+      const [quadrilFimCorrida] = b.medir('corrida', dj / 1000, ['Hips']);
+      const d = quadrilChute.clone().sub(quadrilFimCorrida);
+      d.y = 0;
+      const nomeCorrida = `corrida_${dj}`;
+      b.derivarClipe('corrida', nomeCorrida, d);
+      const [quadrilInicio] = b.medir(nomeCorrida, 0, ['Hips']);
+      const e = quadrilInicio.clone().sub(quadrilChute);
+      e.y = 0;
+      const nomeEspera = `espera_${dj}`;
+      b.derivarClipe('chute', nomeEspera, e);
+      c = { corrida: nomeCorrida, espera: nomeEspera };
+      this.corridas.set(dj, c);
+    }
+    return { ...c, dj };
   }
 
   /** Trajetória da cobrança (guardada para não recalcular). */
@@ -176,57 +252,49 @@ export class Lance {
 
   // ---------------------------------------------------------- batedor
 
+  /** Quanto tempo a corrida ficou parada (paradinha) até o instante t. */
+  private pausa(c: Cobranca, t: number) {
+    const pd = c.paradinha;
+    if (!pd || t <= pd.inicio) return 0;
+    return Math.min(t, pd.fim ?? t) - pd.inicio;
+  }
+
   private animarBatedor(c: Cobranca | null, m: Momento) {
     const b = this.batedor;
-    const ini = INICIO_BATEDOR;
-    const fim = CONTATO_BATEDOR;
-    // Olha para o gol a partir da posição inicial
-    const olhar = (de: THREE.Vector3, para: THREE.Vector3) => Math.atan2(para.x - de.x, para.z - de.z);
+    const dur = c?.duracaoCorrida ?? CONFIG.chute.duracaoCorridaMs;
+    const { corrida, espera, dj } = this.corridaPara(dur);
     if (!c || c.inicioCorrida === null || m.t < c.inicioCorrida) {
-      b.raiz.position.set(ini.x, 0.92, ini.z);
-      b.raiz.rotation.set(0, olhar(ini, new THREE.Vector3(0, 0, MARCA)), 0);
-      b.aplicar(poseParado(m.tReal));
+      b.amostrar([{ clipe: espera, t: 0, peso: 1 }]);
       return;
     }
-    const tAlvo = c.tSaida ?? c.ideal ?? c.inicioCorrida + c.duracaoCorrida;
-    const dur = Math.max(1, tAlvo - c.inicioCorrida);
-    let p = (m.t - c.inicioCorrida) / dur;
-    if (c.tSaida === null) p = Math.min(p, 0.93); // espera o balanço chegar
-    const yaw = olhar(ini, new THREE.Vector3(0.1, 0, MARCA - 0.6));
-    if (p < 1) {
-      const pp = clamp(p, 0, 1);
-      const pos = ini.clone().lerp(fim, pp * 0.65 + suave(pp) * 0.35);
-      b.raiz.position.set(pos.x, 0.92 - Math.abs(Math.sin(pp * 14)) * 0.05, pos.z);
-      b.raiz.rotation.set(0, yaw, 0);
-      const corrida = poseCorrida(pp * 14, Math.min(1, pp * 4));
-      const kChute = clamp((pp - 0.74) / 0.26, 0, 1);
-      b.aplicar(kChute > 0 ? misturar(corrida, poseChute(kChute * 0.5), Math.min(1, kChute * 2.5)) : corrida);
-      return;
-    }
-    // Depois do contato
-    const dt = m.t - (c.tSaida ?? tAlvo);
-    b.raiz.rotation.set(0, yaw, 0);
-    const s = 0.5 + clamp(dt / 450, 0, 1) * 0.5;
-    let pose: Pose = poseChute(s);
-    const pos = fim.clone();
-    if (dt > 500) pose = misturar(pose, poseParado(m.tReal), clamp((dt - 500) / 400, 0, 1));
-    if (m.tResultado !== null && m.t >= m.tResultado && c.desfecho && !c.repetir) {
-      const tr = m.t - m.tResultado;
-      const k = clamp(tr / 300, 0, 1);
-      if (ehGol(c.desfecho.resultado)) {
-        pose = misturar(pose, poseComemora(m.tReal), k);
-        const corre = clamp(tr / 2500, 0, 1);
-        pos.add(new THREE.Vector3(-corre * 2.5, 0, corre * 1.5));
-        b.raiz.position.y = 0.92 + Math.max(0, Math.sin(m.tReal * 9)) * 0.12 * k;
-        b.raiz.rotation.y = yaw + Math.PI * 0.8 * corre;
-      } else {
-        pose = misturar(pose, poseLamenta(m.tReal), k);
-        b.raiz.position.y = 0.92;
+    const inicio = c.inicioCorrida;
+    const te = m.t - this.pausa(c, m.t); // tempo "efetivo" (para durante a paradinha)
+    const tk = inicio + dj;
+    const pausaTotal = c.paradinha?.fim != null ? c.paradinha.fim - c.paradinha.inicio : 0;
+    let tc: number;
+    if (c.tSaida !== null) tc = c.tSaida - this.pausa(c, c.tSaida);
+    else tc = Math.max((c.ideal ?? tk + 753) - pausaTotal, te + 150);
+    const camadas: Camada[] = [];
+    if (te < tk) {
+      const w = Math.min(1, (te - inicio) / 150);
+      camadas.push({ clipe: espera, t: 0, peso: 1 - w }, { clipe: corrida, t: (te - inicio) / 1000, peso: w });
+    } else {
+      let tChute: number;
+      if (te >= tc) tChute = T_CONTATO + (te - tc) / 1000;
+      else {
+        const ritmo = Math.min(1.8, Math.max(0.6, (T_CONTATO * 1000) / Math.max(1, tc - tk)));
+        tChute = ((te - tk) / 1000) * ritmo;
+        if (c.tSaida === null) tChute = Math.min(tChute, T_SEGURA);
       }
-    } else b.raiz.position.y = 0.92;
-    b.raiz.position.x = pos.x;
-    b.raiz.position.z = pos.z;
-    b.aplicar(pose);
+      const w = Math.min(1, (te - tk) / 120);
+      camadas.push({ clipe: corrida, t: dj / 1000, peso: 1 - w }, { clipe: 'chute', t: tChute, peso: w });
+    }
+    b.amostrar(camadas);
+    // Reação depois do resultado
+    if (m.tResultado !== null && m.t >= m.tResultado && c.desfecho && !c.repetir) {
+      const k = clamp((m.t - m.tResultado) / 350, 0, 1);
+      b.sobrepor(ehGol(c.desfecho.resultado) ? poseComemora(m.tReal) : poseLamenta(m.tReal), k * 0.9);
+    }
   }
 
   // ---------------------------------------------------------- goleiro
@@ -241,81 +309,59 @@ export class Lance {
       return { x: clamp(p.x, -MEIA + 0.2, MEIA - 0.2), y: clamp(p.y, 0.2, ALT) };
     }
     const lado = ladoZona(zona);
-    if (lado === 0) return { x: centro.x, y: centro.y + 0.6 };
+    if (lado === 0) return { x: centro.x, y: centro.y + 0.3 };
     return { x: centro.x + lado * alcanceZona(zona) * 0.45, y: centro.y + 0.1 };
+  }
+
+  /** z do plano onde as mãos do goleiro pegam a bola (para a bola mudar de rumo no lugar certo). */
+  zDefesa(c: Cobranca): number {
+    const zona = c.desfecho?.zona ?? c.mergulho?.zona ?? 'meio';
+    const d = this.defesaPara(zona, c.resolvido?.cruzamento.y ?? 1);
+    return Z_GOLEIRO_BASE + (this.maosNoAlcance.get(d.clipe)?.z ?? 0.35);
   }
 
   private animarGoleiro(c: Cobranca | null, m: Momento) {
     const g = this.goleiro;
-    g.raiz.rotation.set(0, 0, 0);
-    const base = new THREE.Vector3(0, 0.78, Z_GOLEIRO);
-    const mergulho = c?.mergulho;
-    const parado = !mergulho || (c?.desfecho?.parado ?? false);
-    if (!c || parado || m.t < mergulho!.instante) {
-      // Pronto, balançando de um lado para o outro
-      const sway = c && c.inicioCorrida !== null && m.t > c.inicioCorrida ? Math.sin(m.tReal * 3) * 0.12 : Math.sin(m.tReal * 1.4) * 0.2;
-      let pose = poseGoleiroPronto(m.tReal);
-      let y = base.y;
-      if (c?.desfecho && c.tSaida !== null && m.t > c.tSaida) {
-        // Ficou parado: se a bola veio nele, agarra firme.
-        pose = misturar(pose, poseFirmeMeio(), clamp((m.t - c.tSaida) / 200, 0, 1));
-      }
-      if (m.tResultado !== null && m.t >= m.tResultado && c?.desfecho && !c.repetir) {
-        const k = clamp((m.t - m.tResultado) / 300, 0, 1);
-        const defendeu = !ehGol(c.desfecho.resultado);
-        pose = misturar(pose, defendeu ? poseComemora(m.tReal) : poseLamenta(m.tReal), k);
-        if (defendeu) y = 0.92 + Math.max(0, Math.sin(m.tReal * 9)) * 0.1 * k;
-        else y = 0.92;
-      }
-      g.raiz.position.set(sway, y, base.z);
-      g.aplicar(pose);
+    const ocioso: Camada = { clipe: 'gol_parado', t: (m.t / 1000) % g.duracao('gol_parado'), peso: 1 };
+    g.raiz.scale.x = 1;
+    g.raiz.position.set(0, 0, Z_GOLEIRO_BASE);
+    if (!c) {
+      g.amostrar([ocioso]);
       return;
     }
-    const z = c.desfecho?.zona ?? mergulho!.zona;
-    const tm = m.t - mergulho!.instante;
-    const s = saida(clamp(tm / DUR_MERGULHO, 0, 1));
-    if (z === 'meio' || z === 'meio-alto') {
-      const alto = z === 'meio-alto';
-      const pulo = alto ? Math.sin(Math.PI * clamp(tm / 700, 0, 1)) * 0.55 : 0;
-      g.raiz.position.set(0, (alto ? 0.92 : 0.7) + pulo, base.z);
-      let pose = misturar(poseGoleiroPronto(m.tReal), alto ? posePuloMeio() : poseFirmeMeio(), s);
-      pose = this.reacaoGoleiro(c, m, pose, g);
-      g.aplicar(pose);
+    // Quando (e como) ele sai: mergulho, ou — se ficou parado — uma pegada no meio quando a bola chega
+    let inicio: number | null = null;
+    let zona: Zona = 'meio';
+    const parado = !c.mergulho || (c.desfecho?.parado ?? false);
+    if (!parado && c.mergulho) {
+      inicio = c.mergulho.instante;
+      zona = c.desfecho?.zona ?? c.mergulho.zona;
+    } else if (c.desfecho && c.tSaida !== null && c.resolvido) {
+      inicio = c.tSaida + c.resolvido.tempoVooMs - DUR_MERGULHO * 1000;
+      zona = 'meio';
+    }
+    if (inicio === null || m.t < inicio) {
+      g.amostrar([ocioso]);
       return;
     }
-    // Mergulho lateral
-    const maos = this.alvoMaos(c);
-    const dir = new THREE.Vector2(maos.x, maos.y - 0.9);
-    const alcanceCorpo = 1.05;
-    const centro = new THREE.Vector2(maos.x, maos.y).sub(dir.clone().normalize().multiplyScalar(alcanceCorpo));
-    centro.y = Math.max(0.32, centro.y);
-    const rz = Math.atan2(-(maos.x - centro.x), maos.y - centro.y);
-    const queda = clamp((tm - DUR_MERGULHO) / 420, 0, 1);
-    const agarrou = c.desfecho?.tipoDefesa === 'agarrou';
-    const yQueda = 0.3;
-    const x = centro.x * s;
-    let y = base.y + (centro.y - base.y) * s + Math.sin(Math.PI * s) * 0.15;
-    y = y + (yQueda - y) * suave(queda);
-    const rzFinal = rz + (Math.sign(rz) * (Math.PI / 2) - rz) * suave(queda) * 0.85;
-    g.raiz.position.set(x, y, base.z);
-    g.raiz.rotation.set(0, 0, rzFinal * Math.min(1, s * 1.2));
-    let pose = misturar(poseGoleiroPronto(m.tReal), poseMergulho(maos.y > 1.3), Math.min(1, s * 1.6));
-    if (agarrou && queda > 0) pose = { ...pose, bracoEZ: 2.2, bracoDZ: -2.2, cotoveloE: 1.4, cotoveloD: 1.4 };
-    pose = this.reacaoGoleiro(c, m, pose, g);
-    g.aplicar(pose);
-  }
-
-  /** Depois do lance, levanta para comemorar (defesa) ou fica no chão lamentando (gol). */
-  private reacaoGoleiro(c: Cobranca, m: Momento, pose: Pose, g: Boneco): Pose {
-    if (m.tResultado === null || m.t < m.tResultado || !c.desfecho || c.repetir) return pose;
-    const k = clamp((m.t - m.tResultado - 400) / 500, 0, 1);
-    if (k <= 0) return pose;
-    if (!ehGol(c.desfecho.resultado)) {
-      g.raiz.rotation.z *= 1 - k;
-      g.raiz.position.y = g.raiz.position.y + (0.92 - g.raiz.position.y) * k + Math.max(0, Math.sin(m.tReal * 9)) * 0.1 * k;
-      return misturar(pose, poseComemora(m.tReal), k);
-    }
-    return pose;
+    const def = this.defesaPara(zona, c.resolvido?.cruzamento.y ?? 1);
+    const dt = (m.t - inicio) / 1000;
+    const tClipe = dt <= DUR_MERGULHO ? def.lancamento + (dt / DUR_MERGULHO) * (def.alcance - def.lancamento) : def.alcance + (dt - DUR_MERGULHO);
+    const w = Math.min(1, dt / 0.1);
+    g.raiz.scale.x = def.espelhar ? -1 : 1;
+    // Leva as mãos até o alvo (a bola, se defendeu) — o clipe chega perto e a raiz corrige o resto
+    const maos = this.maosNoAlcance.get(def.clipe)!.clone();
+    if (def.espelhar) maos.x = -maos.x;
+    const alvo = this.alvoMaos(c);
+    const k = smooth(clamp(dt / DUR_MERGULHO, 0, 1));
+    const dx = clamp(alvo.x - maos.x, -1.3, 1.3);
+    let dy = clamp(alvo.y - maos.y, -0.5, 0.9);
+    if (dt > DUR_MERGULHO) dy *= Math.max(0, 1 - (dt - DUR_MERGULHO) / 0.45); // depois de alcançar, o corpo desce ao chão
+    g.raiz.position.set(dx * k, dy * k, Z_GOLEIRO_BASE);
+    g.amostrar([
+      { ...ocioso, peso: 1 - w },
+      { clipe: def.clipe, t: tClipe, peso: w },
+    ]);
   }
 
   // ---------------------------------------------------------- bola
@@ -344,7 +390,7 @@ export class Lance {
   posicaoBola(c: Cobranca, tr: Trajetoria, tau: number): V3 {
     const d = c.desfecho;
     const T = tr.T;
-    const tGoleiro = tempoNoPlanoZ(tr, Z_GOLEIRO);
+    const tGoleiro = tempoNoPlanoZ(tr, this.zDefesa(c));
     // Sem desfecho ainda (esperando o goleiro): segue a curva normal.
     if (!d) return posicaoEm(tr, tau);
 

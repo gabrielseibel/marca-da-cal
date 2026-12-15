@@ -249,7 +249,7 @@ class Torcida {
 // ------------------------------------------------------------------ gramado (shader)
 
 const GLSL_GRAMADO = `
-uniform sampler2D uSombra; uniform vec4 uChao;
+uniform sampler2D uSombra; uniform vec4 uChao; uniform float uComp; uniform float uLarg;
 varying vec3 vMundo;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float ruido(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -259,14 +259,14 @@ float traco(vec2 p, vec2 a, vec2 b, float w){ vec2 pa = p - a, ba = b - a; float
 float anel(vec2 p, vec2 c, float r, float w){ float d = abs(length(p - c) - r); float aa = fwidth(d) * 1.3 + 1e-4; return 1.0 - smoothstep(w * 0.5 - aa, w * 0.5 + aa, d); }
 float disco(vec2 p, vec2 c, float r){ float d = length(p - c); float aa = min(fwidth(d) * 0.6, r * 0.5) + 1e-4; return 1.0 - smoothstep(r - aa, r + aa, d); }
 float linhas(vec2 p){
-  float w = 0.12; float L = 0.0;
-  L = max(L, traco(p, vec2(-34.0, 0.0), vec2(34.0, 0.0), w));
-  L = max(L, traco(p, vec2(-34.0, 105.0), vec2(34.0, 105.0), w));
-  L = max(L, traco(p, vec2(-34.0, 0.0), vec2(-34.0, 105.0), w));
-  L = max(L, traco(p, vec2(34.0, 0.0), vec2(34.0, 105.0), w));
-  L = max(L, traco(p, vec2(-34.0, 52.5), vec2(34.0, 52.5), w));
+  float w = 0.12; float L = 0.0; float hw = uLarg * 0.5; float C = uComp;
+  L = max(L, traco(p, vec2(-hw, 0.0), vec2(hw, 0.0), w));
+  L = max(L, traco(p, vec2(-hw, C), vec2(hw, C), w));
+  L = max(L, traco(p, vec2(-hw, 0.0), vec2(-hw, C), w));
+  L = max(L, traco(p, vec2(hw, 0.0), vec2(hw, C), w));
+  L = max(L, traco(p, vec2(-hw, C * 0.5), vec2(hw, C * 0.5), w));
   for (int k = 0; k < 2; k++) {
-    float z0 = k == 0 ? 0.0 : 105.0; float sz = k == 0 ? 1.0 : -1.0;
+    float z0 = k == 0 ? 0.0 : C; float sz = k == 0 ? 1.0 : -1.0;
     L = max(L, traco(p, vec2(-9.16, z0), vec2(-9.16, z0 + sz * 5.5), w));
     L = max(L, traco(p, vec2(9.16, z0), vec2(9.16, z0 + sz * 5.5), w));
     L = max(L, traco(p, vec2(-9.16, z0 + sz * 5.5), vec2(9.16, z0 + sz * 5.5), w));
@@ -277,28 +277,29 @@ float linhas(vec2 p){
     L = max(L, disco(p, marca, 0.13));
     if ((p.y - (z0 + sz * 16.5)) * sz > 0.0) L = max(L, anel(p, marca, 9.15, w));
     for (int c = 0; c < 2; c++) {
-      vec2 canto = vec2(c == 0 ? -34.0 : 34.0, z0);
-      if ((p.y - z0) * sz > 0.0 && abs(p.x) < 34.0) L = max(L, anel(p, canto, 1.0, w));
+      vec2 canto = vec2(c == 0 ? -hw : hw, z0);
+      if ((p.y - z0) * sz > 0.0 && abs(p.x) < hw) L = max(L, anel(p, canto, 1.0, w));
     }
   }
-  L = max(L, anel(p, vec2(0.0, 52.5), 9.15, w));
-  L = max(L, disco(p, vec2(0.0, 52.5), 0.15));
+  L = max(L, anel(p, vec2(0.0, C * 0.5), 9.15, w));
+  L = max(L, disco(p, vec2(0.0, C * 0.5), 0.15));
   return L;
 }
 vec3 corGramado(vec2 p){
-  bool campo = p.x > -37.5 && p.x < 37.5 && p.y > -5.0 && p.y < 110.0;
+  float hw = uLarg * 0.5;
+  bool campo = abs(p.x) < hw + 4.0 && p.y > -5.0 && p.y < uComp + 5.0;
   float n = ruido(p * 0.7) * 0.45 + ruido(p * 3.3) * 0.33 + ruido(p * 14.0) * 0.22;
-  if (!campo) return vec3(0.075, 0.2, 0.07) * (0.85 + 0.3 * n);
-  float faixa = mod(floor(p.y / 5.25), 2.0);
-  float faixa2 = mod(floor((p.x + 34.0) / 6.8), 2.0);
-  vec3 cor = mix(vec3(0.115, 0.34, 0.085), vec3(0.085, 0.27, 0.065), faixa);
-  cor *= 1.0 + (faixa2 - 0.5) * 0.06;
+  if (!campo) return vec3(0.06, 0.15, 0.055) * (0.85 + 0.3 * n);
+  float faixa = mod(floor(p.y / (uComp / 20.0)), 2.0);
+  float faixa2 = mod(floor((p.x + hw) / 6.8), 2.0);
+  vec3 cor = mix(vec3(0.1, 0.3, 0.075), vec3(0.078, 0.245, 0.06), faixa);
+  cor *= 1.0 + (faixa2 - 0.5) * 0.05;
   cor *= 0.86 + 0.28 * n;
   cor *= 0.93 + 0.14 * ruido(p * 0.045);
   // desgaste na marca do pênalti e na pequena área
   float gasto = exp(-pow(length(p - vec2(0.0, 11.0)) / 1.4, 2.0)) * 0.5 + exp(-pow(length((p - vec2(0.0, 2.0)) * vec2(0.25, 0.6)) / 1.2, 2.0)) * 0.35;
-  cor = mix(cor, vec3(0.32, 0.28, 0.17) * (0.8 + 0.4 * n), clamp(gasto, 0.0, 0.6));
-  return mix(cor, vec3(0.83, 0.85, 0.82), linhas(p) * 0.9);
+  cor = mix(cor, vec3(0.3, 0.26, 0.16) * (0.8 + 0.4 * n), clamp(gasto, 0.0, 0.6));
+  return mix(cor, vec3(0.78, 0.8, 0.77), linhas(p) * 0.9);
 }
 `;
 
@@ -319,7 +320,7 @@ class PlacasLed {
   readonly grupo = new THREE.Group();
   private texturas: THREE.CanvasTexture[] = [];
 
-  constructor() {
+  constructor(comp: number, larg: number) {
     // Uma fita com todas as marcas; cada placa mostra um pedaço e a fita rola devagar.
     const tex = canvasTex(4096, 128, (g) => {
       const w = 4096 / MARCAS.length;
@@ -355,10 +356,11 @@ class PlacasLed {
       caixa.translateZ(-0.14);
       this.grupo.add(face, caixa);
     };
-    placa(0, -4.6, 0, 76, 0);
-    placa(0, 109.6, Math.PI, 76, 0.3);
-    placa(-37.8, 52.5, Math.PI / 2, 112, 0.55);
-    placa(37.8, 52.5, -Math.PI / 2, 112, 0.8);
+    const hw = larg / 2;
+    placa(0, -4.6, 0, larg + 8, 0);
+    placa(0, comp + 4.6, Math.PI, larg + 8, 0.3);
+    placa(-(hw + 3.8), comp / 2, Math.PI / 2, comp + 6, 0.55);
+    placa(hw + 3.8, comp / 2, -Math.PI / 2, comp + 6, 0.8);
   }
 
   atualizar(dt: number) {
@@ -375,7 +377,7 @@ export class Cena {
   readonly rede = new Rede();
   readonly sol: THREE.DirectionalLight;
   readonly torcida: Torcida;
-  readonly placas = new PlacasLed();
+  readonly placas: PlacasLed;
   qualidade: Qualidade = 2;
   readonly alvo: THREE.Group;
   readonly anel: THREE.Group;
@@ -396,13 +398,14 @@ export class Cena {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // ACES com exposição mais baixa: contraste bom sem estourar o gramado e as camisas
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 0.82;
     container.appendChild(this.renderer.domElement);
 
     const s = this.scene;
     const dirSol = new THREE.Vector3(...r.info.sol).normalize();
-    s.fog = new THREE.Fog('#c9dcec', 160, 520);
+    s.fog = new THREE.Fog('#c9dcec', 220, 700);
 
     // Céu físico (com nuvens) + mapa de ambiente para os reflexos.
     // O shader do céu sai em HDR bem alto; atenuamos para o bloom não "lavar" a imagem.
@@ -427,11 +430,11 @@ export class Cena {
     const cenaCeu = new THREE.Scene();
     cenaCeu.add(fazerCeu());
     s.environment = pmrem.fromScene(cenaCeu, 0.02).texture;
-    s.environmentIntensity = 0.55;
+    s.environmentIntensity = 0.4;
     pmrem.dispose();
 
-    s.add(new THREE.HemisphereLight('#bcd7f2', '#3e5a34', 1.1));
-    this.sol = new THREE.DirectionalLight('#fff0d8', 3.2);
+    s.add(new THREE.HemisphereLight('#c3d8ee', '#3a4a30', 0.6));
+    this.sol = new THREE.DirectionalLight('#fff2de', 2.4);
     this.sol.position.copy(dirSol).multiplyScalar(60).add(new THREE.Vector3(0, 0, 6));
     this.sol.target.position.set(0, 0, 6);
     this.sol.castShadow = true;
@@ -448,6 +451,7 @@ export class Cena {
     this.sol.shadow.radius = 3;
     s.add(this.sol, this.sol.target);
 
+    this.placas = new PlacasLed(r.info.campo.comprimento, r.info.campo.largura);
     this.estadio(r);
     this.chao(r);
     this.gol();
@@ -457,10 +461,17 @@ export class Cena {
 
     // Telão com o placar
     this.telaoTex = canvasTex(1024, 368, () => {});
-    const telao = new THREE.Mesh(new THREE.PlaneGeometry(24, 8.6), new THREE.MeshBasicMaterial({ map: this.telaoTex, color: new THREE.Color(1.6, 1.6, 1.6) }));
-    telao.position.set(0, 30, 124.65);
-    telao.rotation.y = Math.PI;
-    s.add(telao);
+    // Os dois telões do estádio (atrás de cada gol, a 44 m de altura) mostram o placar
+    const matTelao = new THREE.MeshBasicMaterial({ map: this.telaoTex, color: new THREE.Color(1.5, 1.5, 1.5) });
+    for (const [z, ry] of [
+      [-73.3, 0],
+      [182.5, Math.PI],
+    ] as const) {
+      const telao = new THREE.Mesh(new THREE.PlaneGeometry(13.6, 7.6), matTelao);
+      telao.position.set(4.8, 43.9, z);
+      telao.rotation.y = ry;
+      s.add(telao);
+    }
     this.telao('MARCA DA CAL', 'bem-vindo!');
 
     // Alvo da mira
@@ -517,7 +528,7 @@ export class Cena {
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, rt);
     this.composer.addPass(new RenderPass(s, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.5, 1.15);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.12, 0.45, 1.4);
     this.composer.addPass(this.bloom);
     this.composer.addPass(
       new ShaderPass({
@@ -534,12 +545,17 @@ export class Cena {
   }
 
   private estadio(r: Recursos) {
-    const luz = r.luzEstadio;
-    luz.anisotropy = 4;
-    const intensidade = Math.PI * 1.35;
+    // O estádio tem só a UV do lightmap (canal 0); as cadeiras têm a da textura (0) e a do lightmap (1).
+    const luz1 = r.luzEstadio;
+    luz1.anisotropy = 4;
+    const luz0 = luz1.clone();
+    luz0.channel = 0;
+    luz0.needsUpdate = true;
+    const intensidade = Math.PI * 0.85;
     r.estadio.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
+      const luz = m.geometry.getAttribute('uv1') ? luz1 : luz0;
       const trocar = (mat: THREE.Material) => {
         const orig = mat as THREE.MeshStandardMaterial;
         const nome = orig.name;
@@ -569,6 +585,8 @@ export class Cena {
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uSombra = { value: r.sombraChao };
       sh.uniforms.uChao = { value: new THREE.Vector4(x0, z0, x1, z1) };
+      sh.uniforms.uComp = { value: r.info.campo.comprimento };
+      sh.uniforms.uLarg = { value: r.info.campo.largura };
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vMundo;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMundo = (modelMatrix * vec4(transformed, 1.0)).xyz;');

@@ -4,7 +4,7 @@
 import './estilo.css';
 import { CONFIG } from '../jogo/config';
 import { CORES_TIME, NOME_DIFICULDADE, corHex, type Dificuldade, type Modo, type Zona } from '../jogo/tipos';
-import { ROTULO_EFEITO, classificarEfeito, qualidadeDoTempo } from '../jogo/chute';
+import { ROTULO_EFEITO, classificarEfeito, qualidadeDoTempo, efeitoDoBalanco } from '../jogo/chute';
 import { VERSAO_PROTOCOLO, ehDaTela, type AcaoMenu, type DaTela, type DoControle, type TelaControle, type Topo } from '../rede/protocolo';
 import { conectar, codigoValido, tipoRedeDaUrl, ERRO_CONEXAO, type Canal } from '../rede/transporte';
 import { DetectorBalanco, ouvirMovimento, pedirPermissao, temSensor, vibrar, ajusteSinal, anguloTela, type Balanco, type AmostraMovimento } from './sensores';
@@ -40,7 +40,7 @@ const guardar = {
     }
   },
 };
-const K = { nome: 'mdc.nome', cor: 'mdc.cor', calib: 'mdc.calibracao', sinal: 'mdc.sinalAceleracao', sessao: 'mdc.sessao', id: 'mdc.aparelho' };
+const K = { nome: 'mdc.nome', cor: 'mdc.cor', calib: 'mdc.calibracao', sinal: 'mdc.sinalAceleracao', giro: 'mdc.sinalGiro', sessao: 'mdc.sessao', id: 'mdc.aparelho' };
 
 /** Id por aba: duas abas no mesmo navegador são dois controles diferentes. Sobrevive a recarregar. */
 function idAparelho(): string {
@@ -100,6 +100,7 @@ const st = {
 {
   const sinal = guardar.ler<boolean | null>(localStorage, K.sinal, null);
   if (sinal !== null) ajusteSinal.inverter = sinal;
+  ajusteSinal.giro = guardar.ler<number>(localStorage, K.giro, 1);
 }
 
 const grafico = debug ? new GraficoSensor(document.getElementById('grafico') as HTMLCanvasElement) : null;
@@ -196,6 +197,7 @@ function receber(m: DaTela) {
       guardar.gravar(sessionStorage, K.sessao, { sala: st.sala, vaga: m.vaga } satisfies Sessao);
       guardar.gravar(localStorage, K.cor, m.cor);
       st.local = st.ativado ? null : 'ativar';
+      if (st.ativado) enviar({ t: 'capacidade', sensor: st.usarSensor });
       render();
       break;
     }
@@ -332,6 +334,7 @@ async function ativar() {
     st.usarSensor = false;
   }
   st.ativado = true;
+  enviar({ t: 'capacidade', sensor: st.usarSensor });
   st.local = st.usarSensor && !st.calibrado ? 'calibracao' : null;
   render();
 }
@@ -340,7 +343,8 @@ function aoMovimento(a: AmostraMovimento) {
   grafico?.amostra(a.t, a.intensidade, st.detector.limiar);
   if (a.comGravidade) st.gravidade.filtrar(a.comGravidade.x, a.comGravidade.y, a.comGravidade.z);
   if (st.aoBalanco) {
-    const b = st.detector.alimentar(a.t, a.intensidade);
+    const vertical = paraTela(a.lin.x, a.lin.y, anguloTela()).y;
+    const b = st.detector.alimentar(a.t, a.intensidade, { giro: a.giro.gamma * ajusteSinal.giro, vertical });
     if (b) {
       grafico?.pico(b.instante, b.pico);
       st.aoBalanco(b);
@@ -452,7 +456,7 @@ function montarCalibracao() {
   };
   /** Passo 2: ensina o pulo do goleiro e confere o sinal da aceleração (alguns aparelhos mandam invertido). */
   const passoGoleiro = () => {
-    el.querySelector('.marca')!.textContent = 'Calibração · 2 de 2';
+    el.querySelector('.marca')!.textContent = 'Calibração · 2 de 3';
     el.querySelector('h1')!.textContent = 'Agora o goleiro: jogue o celular para a ESQUERDA';
     el.querySelector('p')!.textContent = 'Um empurrão rápido para o lado, segurando firme. É assim que você vai pular.';
     cont.textContent = '←';
@@ -471,6 +475,32 @@ function montarCalibracao() {
         det = new DetectorMergulho();
         return;
       }
+      vibrar([40, 30, 40]);
+      cont.textContent = 'Pronto! ✓';
+      st.aoAmostra = null;
+      setTimeout(passoGiro, 700);
+    };
+  };
+  /** Passo 3: o efeito do chute vem do giro do pulso. Ensina e confere o sentido do giro. */
+  const passoGiro = () => {
+    el.querySelector('.marca')!.textContent = 'Calibração · 3 de 3';
+    el.querySelector('h1')!.textContent = 'Efeito: gire o pulso para a ESQUERDA';
+    el.querySelector('p')!.textContent = 'Como quem abre uma maçaneta. No chute, girar durante o balanço faz a bola curvar.';
+    cont.textContent = '↶';
+    let soma = 0;
+    let ultimo = 0;
+    st.aoAmostra = (a) => {
+      const dt = ultimo ? Math.min(0.05, (a.t - ultimo) / 1000) : 0;
+      ultimo = a.t;
+      const g = a.giro.gamma;
+      if (Math.abs(g) < 60) {
+        soma *= 0.9;
+        return;
+      }
+      soma += g * dt;
+      if (Math.abs(soma) < 30) return;
+      ajusteSinal.giro = soma > 0 ? 1 : -1;
+      guardar.gravar(localStorage, K.giro, ajusteSinal.giro);
       vibrar([40, 30, 40]);
       cont.textContent = 'Pronto! ✓';
       st.aoAmostra = null;
@@ -497,6 +527,7 @@ function montarCalibracao() {
   };
   el.querySelector('#pular')!.addEventListener('click', () => {
     if (st.aoBalanco) concluirBalanco();
+    else if (el.querySelector('.marca')!.textContent!.includes('2 de 3')) passoGiro();
     else terminar();
   });
   return { el };
@@ -807,10 +838,14 @@ function montarContato(t: Extract<TelaControle, { nome: 'contato' }>) {
 
 function montarBalance(t: Extract<TelaControle, { nome: 'balance' }>) {
   const toque = !st.usarSensor;
-  const el = h(`<section class="tela">
+  const dicaEfeito = t.efeitoNoGiro && !toque ? '<p class="dica">Gire o pulso no balanço para curvar · de baixo para cima = por cima (fraco = cavadinha)</p>' : '';
+  const dicaParadinha = t.paradinha ? `<p class="dica dica-paradinha">${toque ? 'Segure o dedo parado' : 'Segure o dedo na tela'} para fazer <strong>paradinha</strong>; solte e chute</p>` : '';
+  const el = h(`<section class="tela tela-balance">
     <div class="olhe-tv">📺 Olhe a TV</div>
     <h1>${toque ? 'Deslize para cima para chutar!' : 'Balance quando o anel fechar!'}</h1>
     <p class="dica">${toque ? 'O anel da TV fecha no momento certo.' : 'Os passos do batedor e a vibração marcam o tempo.'}</p>
+    ${dicaEfeito}${dicaParadinha}
+    <div class="aviso-paradinha" hidden>PARADINHA… solte e chute!</div>
     <div class="anel-area pequena"><div class="anel-alvo"></div><div class="anel-fecha"></div><div class="anel-bola"></div></div>
     <div class="medidor"><div class="nivel"></div></div>
     <div class="legenda-medidor"><span>fraco</span><span>ideal</span><span>forte demais</span></div>
@@ -835,17 +870,40 @@ function montarBalance(t: Extract<TelaControle, { nome: 'balance' }>) {
   vibrar(40);
   const toques = [-700, -350].map((d) => setTimeout(() => !chutou && vibrar(22), Math.max(0, t.idealCel + d - agora())));
 
-  const chutar = (instante: number, forca: number, via: 'sensor' | 'toque', mascado = false) => {
+  // Paradinha: segura o dedo → a corrida para (e o anel congela); solta → volta.
+  const avisoParadinha = el.querySelector('.aviso-paradinha') as HTMLElement;
+  let parado = false;
+  let fezParadinha = false;
+  const comecarParadinha = () => {
+    if (!t.paradinha || chutou || fezParadinha || parado) return;
+    if (agora() > t.idealCel - 350) return; // só antes do último passo
+    parado = true;
+    fezParadinha = true;
+    avisoParadinha.hidden = false;
+    enviar({ t: 'paradinha', fase: 'inicio', instante: agora() });
+    vibrar(30);
+  };
+  const soltarParadinha = () => {
+    if (!parado) return;
+    parado = false;
+    avisoParadinha.hidden = true;
+    enviar({ t: 'paradinha', fase: 'fim', instante: agora() });
+  };
+
+  const chutar = (instante: number, forca: number, via: 'sensor' | 'toque', mascado = false, efeito?: { cx: number; cy: number }) => {
     if (chutou) return;
     chutou = true;
+    parado = false;
+    avisoParadinha.hidden = true;
     st.aoBalanco = null;
     cancelAnimationFrame(raf);
-    enviar({ t: 'chute', instante, forca, via, mascado });
+    enviar({ t: 'chute', instante, forca, via, mascado, efeito });
     vibrar(mascado ? 20 : 70);
     nivel.style.left = `${(Math.min(1.2, forca) / 1.2) * 100}%`;
     const q = qualidadeDoTempo(instante - t.idealCel, mascado);
     const tempo = { perfeito: 'Tempo perfeito!', bom: 'Tempo bom', adiantado: 'Adiantou', atrasado: 'Atrasou', mascado: 'Mascou o chute…' }[q];
-    retorno.textContent = mascado ? tempo : `${tempo} · força ${fmt(forca)}`;
+    const nomeEfeito = efeito && (efeito.cx || efeito.cy) ? ` · ${ROTULO_EFEITO[classificarEfeito(efeito, forca)]}` : '';
+    retorno.textContent = mascado ? tempo : `${tempo} · força ${fmt(forca)}${nomeEfeito}`;
   };
   const mascar = setTimeout(() => !chutou && chutar(t.idealCel + t.mascadoApos, 0, 'sensor', true), Math.max(0, t.idealCel + t.mascadoApos + 60 - agora()));
 
@@ -853,28 +911,55 @@ function montarBalance(t: Extract<TelaControle, { nome: 'balance' }>) {
     st.detector.reiniciar();
     st.aoBalanco = (b) => {
       if (b.instante < inicio) return; // balanço antes do apito
-      chutar(b.instante, b.forca, 'sensor');
+      chutar(b.instante, b.forca, 'sensor', false, t.efeitoNoGiro ? efeitoDoBalanco(b.torcao, b.subida) : undefined);
     };
+    // Paradinha: dedo na tela (qualquer lugar)
+    el.addEventListener('pointerdown', (e) => {
+      el.setPointerCapture(e.pointerId);
+      comecarParadinha();
+    });
+    el.addEventListener('pointerup', soltarParadinha);
+    el.addEventListener('pointercancel', soltarParadinha);
   } else {
     const area = el.querySelector('.area-deslize') as HTMLElement;
     let y0 = 0,
-      t0 = 0;
+      t0 = 0,
+      segurando: ReturnType<typeof setTimeout> | null = null;
     area.addEventListener('pointerdown', (e) => {
       area.setPointerCapture(e.pointerId);
       y0 = e.clientY;
       t0 = agora();
+      // Dedo parado por um instante = paradinha
+      segurando = setTimeout(comecarParadinha, 220);
+    });
+    area.addEventListener('pointermove', (e) => {
+      if (!parado && Math.abs(y0 - e.clientY) > 12 && segurando) {
+        clearTimeout(segurando);
+        segurando = null;
+      }
+      if (parado && y0 - e.clientY > 12) {
+        // começou o deslize do chute: o tempo do deslize conta a partir daqui
+        y0 = e.clientY + 12;
+        t0 = agora();
+        parado = false;
+      }
     });
     area.addEventListener('pointerup', (e) => {
+      if (segurando) clearTimeout(segurando);
       const dy = y0 - e.clientY;
-      if (dy < DIST_MIN_DESLIZE) return;
+      if (dy < DIST_MIN_DESLIZE) return soltarParadinha();
       chutar(agora(), forcaDoDeslize(dy, agora() - t0), 'toque');
     });
   }
-  ganchos.balancar = (forca, desvioMs = 0) => {
+  ganchos.balancar = (forca, desvioMs = 0, efeito) => {
     const inst = t.idealCel + desvioMs;
     const espera = inst - agora();
-    if (espera > 0) setTimeout(() => chutar(inst, forca, 'sensor'), espera);
-    else chutar(inst, forca, 'sensor');
+    if (espera > 0) setTimeout(() => chutar(inst, forca, 'sensor', false, efeito), espera);
+    else chutar(inst, forca, 'sensor', false, efeito);
+  };
+  ganchos.paradinha = (ms) => {
+    comecarParadinha();
+    setTimeout(soltarParadinha, ms);
   };
   ganchos.simularBalanco = (pico) => {
     // Alimenta o detector de verdade com uma curva de balanço sintética terminando agora.
@@ -1016,7 +1101,8 @@ const ganchos = {
   confirmarMira: () => {},
   contato: (_cx: number, _cy: number) => {},
   confirmarContato: () => {},
-  balancar: (_forca: number, _desvioMs?: number) => {},
+  balancar: (_forca: number, _desvioMs?: number, _efeito?: { cx: number; cy: number }) => {},
+  paradinha: (_ms: number) => {},
   simularBalanco: (_pico: number) => {},
   deslizar: (_z: Zona) => {},
   simularMergulho: (_h: number, _v: number) => {},
@@ -1055,7 +1141,9 @@ window.__marca = {
   confirmarMira: () => ganchos.confirmarMira(),
   contato: (cx: number, cy: number) => ganchos.contato(cx, cy),
   confirmarContato: () => ganchos.confirmarContato(),
-  balancar: (forca: number, desvioMs = 0) => ganchos.balancar(forca, desvioMs),
+  balancar: (forca: number, desvioMs = 0, efeito?: { cx: number; cy: number }) => ganchos.balancar(forca, desvioMs, efeito),
+  /** Segura a paradinha por `ms` milissegundos (na tela de balanço). */
+  paradinha: (ms: number) => ganchos.paradinha(ms),
   simularBalanco: (pico: number) => ganchos.simularBalanco(pico),
   deslizar: (z: Zona) => ganchos.deslizar(z),
   /** Empurrão sintético do celular (h = direita, v = cima, m/s²) passando pelo detector de mergulho. */

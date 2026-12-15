@@ -17,6 +17,8 @@ export interface Vaga {
   ultimoContato: number;
   /** Jogador no teclado/mouse do próprio PC (sem celular). */
   teclado: boolean;
+  /** O celular tem sensor de movimento ativo (efeito pelo giro do pulso). */
+  sensor: boolean;
 }
 
 export const MAX_VAGAS = 2;
@@ -75,6 +77,7 @@ export class Sala {
       relogio: new Relogio(),
       ultimoContato: agora(),
       teclado: true,
+      sensor: false,
     };
     const antigo = this.vagas[0];
     if (antigo?.canal) antigo.canal.fechar();
@@ -176,6 +179,7 @@ export class Sala {
         relogio: new Relogio(),
         ultimoContato: agora(),
         teclado: false,
+        sensor: false,
       };
       this.vagas[livre] = v;
       // Quem retoma a vaga no meio do jogo herda a cor do time.

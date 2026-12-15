@@ -108,6 +108,7 @@ class Jogo {
       mirar: (p) => this.entrada(0, { t: 'mira', x: p.x, y: p.y, confirmar: true }),
       contato: (c) => this.entrada(0, { t: 'contato', cx: c.cx, cy: c.cy }),
       chutar: (inst, forca) => this.partida?.chutar(this.paraJogo(inst), forca),
+      paradinha: (inicio, inst) => (inicio ? this.partida?.iniciarParadinha(this.paraJogo(inst)) : this.partida?.terminarParadinha(this.paraJogo(inst))),
       mergulhar: (z, inst) => this.partida?.mergulhar(z, this.paraJogo(inst)),
       proxima: () => this.partida?.avancar(this.tJogo),
     });
@@ -218,6 +219,10 @@ class Jogo {
     const p = this.partida;
     const v = this.sala?.vagas[vaga];
     if (m.t === 'menu') return this.acaoMenu(vaga, m.acao, m.valor);
+    if (m.t === 'capacidade') {
+      if (v) v.sensor = m.sensor;
+      return;
+    }
     if (!p || !v || this.pausado) return;
     if (m.t === 'proxima') return p.avancar(this.tJogo);
     const lado = this.ladoDaVaga(vaga);
@@ -229,6 +234,8 @@ class Jogo {
         if (m.confirmar) {
           p.definirMira({ x: m.x, y: m.y }, this.tJogo);
           this.miraAoVivo = null;
+          // Celular com sensor: o efeito vem do giro do pulso no balanço, sem a etapa de tocar na bola.
+          if (v.sensor && !v.teclado) p.pularContato(this.tJogo);
         } else this.miraAoVivo = { x: m.x, y: m.y };
         return;
       case 'contato':
@@ -238,8 +245,15 @@ class Jogo {
         return;
       case 'chute':
         if (!batedor) return;
-        p.chutar(this.paraJogo(v.teclado ? m.instante : v.relogio.paraLocal(m.instante)), m.forca, !!m.mascado);
+        p.chutar(this.paraJogo(v.teclado ? m.instante : v.relogio.paraLocal(m.instante)), m.forca, !!m.mascado, m.efeito);
         return;
+      case 'paradinha': {
+        if (!batedor) return;
+        const inst = this.paraJogo(v.teclado ? m.instante : v.relogio.paraLocal(m.instante));
+        if (m.fase === 'inicio') p.iniciarParadinha(inst);
+        else p.terminarParadinha(inst);
+        return;
+      }
       case 'mergulho':
         if (batedor) return;
         p.mergulhar(m.zona, this.paraJogo(v.teclado ? m.instante : v.relogio.paraLocal(m.instante)));
@@ -429,13 +443,21 @@ class Jogo {
       case 'CORRIDA':
       case 'BOLA_NO_AR': {
         if (!bato) return { nome: 'goleiro' };
-        const chave = `${c.indice}-${c.repeticoes}-${v.indice}`;
+        const chave = `${c.indice}-${c.repeticoes}-${v.indice}-${c.ideal}`;
         let ideal = this.idealCel.get(chave);
         if (ideal === undefined) {
           ideal = this.paraCelular(v, c.ideal!);
           this.idealCel.set(chave, ideal);
         }
-        return { nome: 'balance', idealCel: ideal, duracao: c.duracaoCorrida, janela: CONFIG.chute.janelaBalancoMs, mascadoApos: CONFIG.chute.mascadoAposMs };
+        return {
+          nome: 'balance',
+          idealCel: ideal,
+          duracao: c.duracaoCorrida,
+          janela: CONFIG.chute.janelaBalancoMs,
+          mascadoApos: CONFIG.chute.mascadoAposMs,
+          paradinha: !c.paradinha,
+          efeitoNoGiro: v.sensor,
+        };
       }
       case 'RESULTADO':
       case 'REPLAY':
@@ -560,6 +582,12 @@ class Jogo {
       case 'fase':
         this.aoMudarFase(e.fase);
         break;
+      case 'paradinha':
+        if (e.parado) {
+          this.hud.toast('Paradinha!', 1200);
+          this.audio.uhh();
+        }
+        break;
       case 'apito': {
         this.audio.apito();
         this.audio.torcida(0.45, 0.8);
@@ -626,7 +654,7 @@ class Jogo {
     const c = p.cobranca;
     if (p.fase === 'RESULTADO' && this.tResultado !== null && this.tJogo - this.tResultado > 900 && !c.repetir) {
       const d = c.desfecho!;
-      this.cams.heroi = ehGol(d.resultado) ? this.lance.batedor.raiz.position.clone() : this.lance.goleiro.raiz.position.clone();
+      this.cams.heroi = ehGol(d.resultado) ? this.lance.batedor.osso('Hips') : this.lance.goleiro.osso('Hips');
       return 'heroi';
     }
     if (p.fase === 'RESULTADO') return this.cams.plano === 'heroi' ? 'heroi' : this.cams.plano;
@@ -835,6 +863,7 @@ class Jogo {
         if (tecladoB) return 'Clique na bola: onde o pé vai pegar?';
         return versus ? `${nb}: toque na bola no celular` : 'Aponte para o ponto da bola · toque no celular para confirmar';
       case 'CORRIDA': {
+        if (c.paradinha && c.paradinha.fim === null) return `${nb} fez a <strong>paradinha</strong>…`;
         const bater = cpuB ? '' : tecladoB ? 'Segure <span class="tecla">ESPAÇO</span> e solte no tempo certo!' : 'Balance no tempo certo!';
         const pular = cpuG ? '' : tecladoG ? 'Setas <span class="tecla">←</span><span class="tecla">↑</span><span class="tecla">→</span> para pular!' : 'Jogue o celular para o lado para pular!';
         if (bater && pular) return `${nb}: ${bater} · ${ng}: ${pular}`;
@@ -953,6 +982,17 @@ class Jogo {
           if (!c?.ideal) return false;
           const quando = c.ideal + desvioMs - j.tJogo;
           setTimeout(() => j.partida?.chutar(c.ideal! + desvioMs, forca), Math.max(0, quando));
+          return true;
+        },
+        /** Paradinha: começa `antesMs` antes do ideal e dura `ms`. */
+        paradinha: (antesMs: number, ms: number) => {
+          const c = j.partida?.cobranca;
+          if (!c?.ideal) return false;
+          const inicio = c.ideal - antesMs;
+          setTimeout(() => {
+            j.partida?.iniciarParadinha(inicio);
+            setTimeout(() => j.partida?.terminarParadinha(inicio + ms), ms);
+          }, Math.max(0, inicio - j.tJogo));
           return true;
         },
         /** Mergulha na zona, dtMs depois do momento ideal (negativo = antes). */
