@@ -1,0 +1,39 @@
+# Marca da Cal — convenções do projeto
+
+Disputa de pênaltis em 3D no navegador: a tela do PC/TV mostra o jogo (three.js) e o celular vira o controle (PeerJS/WebRTC, sem servidor próprio). A especificação completa está em `docs/ESPECIFICACAO.md` — volte a ela em caso de dúvida.
+
+## Idioma
+
+Tudo em português do Brasil: interface, textos, nomes de variáveis e funções, comentários e mensagens de commit.
+
+## Comandos
+
+```bash
+npm run dev          # Vite em http://localhost:5190/marca-da-cal/
+npm run dev:celular  # Vite com HTTPS e --host (sensores do celular exigem HTTPS)
+npm test             # Vitest (tests/unidade)
+npm run check        # tsc + Vitest
+npm run test:e2e     # Playwright (tests/e2e), sobe o Vite sozinho
+npm run build        # tsc + build das duas páginas em dist/
+node scripts/capturas.mjs <pasta>        # capturas da tela em cada fase (modo teclado)
+node scripts/capturas-extra.mjs <pasta>  # treino, trave e replay
+node scripts/medir-fps.mjs               # fps com GPU real (Chrome instalado), normal e CPU 4x lenta
+```
+
+Para testar tela e controle no mesmo navegador sem PeerJS: `?rede=local` nas duas abas (BroadcastChannel). `?debug=1` mostra fps/latências na tela e o gráfico do sensor no controle.
+
+## Arquitetura
+
+- `src/jogo/` — lógica pura, **sem three.js e sem DOM**, testável, aleatório com semente. `config.ts` concentra todos os números ajustáveis. `partida.ts` é a máquina de estados (`PREPARANDO → MIRA → CONTATO → CORRIDA → BOLA_NO_AR → RESULTADO → (REPLAY) → … → FIM`), recebe o tempo do relógio do jogo e devolve eventos.
+- `src/rede/` — `protocolo.ts` (mensagens tipadas, com versão), `transporte.ts` (PeerJS e BroadcastChannel), `relogio.ts` (sincronização estilo NTP).
+- `src/tela/` — página do PC. `main.ts` é o diretor: dono da `Partida`, converte instantes do celular para o relógio do jogo, decide a tela de cada celular. `lance.ts` anima o lance como função do tempo (o mesmo código desenha o replay).
+- `src/controle/` — página do celular. **Não pode importar three.js** nem nada de `src/tela/`. Só envia entradas; o que mostrar vem da tela.
+
+## Regras que não podem quebrar
+
+- O PC é a autoridade. O celular nunca decide resultado.
+- No versus, o alvo do batedor nunca aparece na tela do PC (o e2e confere `alvoApareceuNoVersus`).
+- Instantes do celular chegam no relógio do celular; converta com `vaga.relogio.paraLocal()` antes de avaliar o tempo.
+- `window.__marca` existe nas duas páginas para testes (forçar resultado, fixar semente, simular entradas). Mantenha-o funcionando.
+- Nada de marcas, clubes, seleções ou competições reais; nada do "Sports in Motion".
+- Commits pequenos, em português.

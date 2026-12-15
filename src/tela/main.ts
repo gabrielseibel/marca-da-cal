@@ -747,7 +747,8 @@ class Jogo {
     this.hud.instrucao(this.textoInstrucao());
 
     // Resultado
-    if ((p.fase === 'RESULTADO' || p.fase === 'REPLAY') && c.desfecho) {
+    // No replay o letreiro sai da frente: fica só a faixa REPLAY.
+    if (p.fase === 'RESULTADO' && c.desfecho) {
       const d = c.desfecho;
       const gol = ehGol(d.resultado);
       let titulo = c.repetir ? 'VOLTA A COBRANÇA!' : TITULO[d.resultado];
@@ -822,7 +823,7 @@ class Jogo {
         {
           titulo: this.novoRecorde ? 'Novo recorde!' : 'Treino concluído',
           placar: `${p.treino.pontos} pontos`,
-          resumos: [{ nome: p.jogadores[0].nome, texto: `${p.resumo(0) || 'nenhum gol'} · recorde ${this.recordeTreino}` }],
+          resumos: [{ nome: p.jogadores[0].nome, texto: `${p.resumo(0)} · recorde ${this.recordeTreino}` }],
           tom: this.novoRecorde ? 'bom' : 'neutro',
         },
         acoes,

@@ -388,7 +388,7 @@ export class Partida {
       }
     }
     const partes: string[] = [];
-    if (this.modo !== 'treino') partes.push(`${gols} ${gols === 1 ? 'gol' : 'gols'}`);
+    partes.push(`${gols} ${gols === 1 ? 'gol' : 'gols'}`);
     if (this.modo !== 'treino') partes.push(`${defesas} ${defesas === 1 ? 'defesa' : 'defesas'}`);
     if (traves) partes.push(`${traves} na trave`);
     if (fora) partes.push(`${fora} pra fora`);
