@@ -1,7 +1,9 @@
 # Jogador e goleiro no esqueleto do Mixamo, com todas as animações num .glb só.
 #   blender -b -P arte/atleta.py -- <pasta_fbx> <saida.glb>
-# O corpo é nosso (modificador Skin, encaixado nas posições dos ossos do Mixamo); as animações
-# vêm dos .fbx do Mixamo (sem os dedos, para pesar menos).
+# O corpo é o personagem que vem nos próprios .fbx do Mixamo (já com os pesos do esqueleto, então
+# deforma direito em todas as animações), reduzido e "vestido" aqui: cada região vira uma peça do
+# uniforme (camisa, calção, meião, chuteira, luvas) com um pouco de volume, mais cabelo e rosto.
+# As animações vêm dos .fbx do Mixamo (sem os dedos, para pesar menos).
 
 import bpy
 import bmesh
@@ -15,7 +17,6 @@ PASTA, SAIDA = args[0], args[1]
 
 CLIPES = {
     'chute': 'Soccer Penalty Kick.fbx',
-    'corrida': 'Strike Foward Jog.fbx',
     'gol_parado': 'Goalkeeper Idle.fbx',
     'gol_parado2': 'Goalkeeper Idle (1).fbx',
     'gol_lateral': 'Goalkeeper Sidestep.fbx',
@@ -75,8 +76,8 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.fbx(filepath=os.path.join(PASTA, CLIPES['chute']))
 arm = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
 arm.name = 'esqueleto'
-for o in [o for o in bpy.data.objects if o.type == 'MESH']:
-    bpy.data.objects.remove(o)
+# O personagem do Mixamo (Beta_Surface + Beta_Joints) vira a base dos dois corpos
+BASE = [o for o in bpy.data.objects if o.type == 'MESH']
 arm.data.pose_position = 'REST'
 bpy.context.view_layer.update()
 
@@ -102,221 +103,372 @@ M = {
     'chuteira': material('chuteira', '#16171a', 0.3, 0.15),
     'sola': material('sola', '#e8e8e8', 0.5),
     'luva': material('luva', '#f2f2f2', 0.55),
-    'olho': material('olho', '#f5f3ee', 0.25),
-    'iris': material('iris', '#24160d', 0.15),
+    'olho': material('olho', '#d8d0c4', 0.3),
+    'iris': material('iris', '#2a1a10', 0.15),
 }
 ORDEM = list(M)
 IDX = {k: i for i, k in enumerate(ORDEM)}
 
 
-def corpo(goleiro: bool):
-    # ---- esqueleto do Skin a partir dos ossos do Mixamo: (posição, raio lateral, raio frente-trás)
-    nos = {}
+def osso_dominante(ob, v):
+    g = max(v.groups, key=lambda g: g.weight, default=None)
+    return ob.vertex_groups[g.group].name.replace('mixamorig:', '') if g else ''
 
-    def no(nome, pos, rx, ry=None):
-        nos[nome] = (Vector(pos), rx, ry if ry is not None else rx)
 
-    no('quadril', P('Hips') + Vector((0, 0, -0.02)), 0.155, 0.11)
-    no('cintura', P('Spine'), 0.142, 0.1)
-    no('barriga', P('Spine1'), 0.152, 0.105)
-    no('peito', P('Spine2') + Vector((0, -0.01, 0)), 0.172, 0.112)
-    no('pescoco', P('Neck'), 0.055)
-    no('nuca', P('Head') + Vector((0, 0, 0.02)), 0.05)
-    for L in ('Left', 'Right'):
-        s = L[0]
-        no('ombro' + s, P(L + 'Shoulder') + Vector((0, 0, -0.01)), 0.075, 0.07)
-        no('braco' + s, P(L + 'Arm'), 0.062)
-        no('cotovelo' + s, P(L + 'ForeArm'), 0.044)
-        no('pulso' + s, P(L + 'Hand'), 0.032, 0.026)
-        no('virilha' + s, P(L + 'UpLeg'), 0.096)
-        coxa = P(L + 'UpLeg').lerp(P(L + 'Leg'), 0.45)
-        no('coxa' + s, coxa, 0.086)
-        no('joelho' + s, P(L + 'Leg'), 0.058, 0.062)
-        pant = P(L + 'Leg').lerp(P(L + 'Foot'), 0.32) + Vector((0, 0.012, 0))
-        no('panturrilha' + s, pant, 0.062, 0.066)
-        no('tornozelo' + s, P(L + 'Foot'), 0.037, 0.04)
-    arestas = [('quadril', 'cintura'), ('cintura', 'barriga'), ('barriga', 'peito'), ('peito', 'pescoco'), ('pescoco', 'nuca')]
-    for s in 'LR':
-        arestas += [('peito', 'ombro' + s), ('ombro' + s, 'braco' + s), ('braco' + s, 'cotovelo' + s), ('cotovelo' + s, 'pulso' + s),
-                    ('quadril', 'virilha' + s), ('virilha' + s, 'coxa' + s), ('coxa' + s, 'joelho' + s), ('joelho' + s, 'panturrilha' + s), ('panturrilha' + s, 'tornozelo' + s)]
-    nomes = list(nos)
-    me = bpy.data.meshes.new('corpo')
-    me.from_pydata([nos[n][0] for n in nomes], [(nomes.index(a), nomes.index(b)) for a, b in arestas], [])
-    ob = bpy.data.objects.new('goleiro_corpo' if goleiro else 'jogador_corpo', me)
+def gauss(d2, r):
+    return math.exp(-d2 / (r * r))
+
+
+def esculpir_rosto(ob, mw, inv, dono):
+    """Dá feições à cabeça lisa do manequim: testa, olhos fundos, nariz, maçãs, boca, queixo e mandíbula."""
+    me = ob.data
+    cab = [i for i, d in enumerate(dono) if d in ('Head', 'HeadTop_End')]
+    pts = {i: mw @ me.vertices[i].co for i in cab}
+    lo = Vector((min(c.x for c in pts.values()), min(c.y for c in pts.values()), min(c.z for c in pts.values())))
+    hi = Vector((max(c.x for c in pts.values()), max(c.y for c in pts.values()), max(c.z for c in pts.values())))
+    topo = hi.z
+    meio_y = (lo.y + hi.y) / 2
+    # Referências do rosto (alturas a partir do topo da cabeça; frente = -Y)
+    z_olho = topo - 0.118
+    z_nariz = topo - 0.165
+    z_boca = topo - 0.195
+    z_queixo = topo - 0.228
+    for i, c in pts.items():
+        x, y, z = c.x, c.y, c.z
+        frente = max(0.0, (meio_y - y) / max(0.01, meio_y - lo.y))  # 0 atrás .. 1 na face
+        d = Vector()
+        f = frente ** 2
+        # crânio um pouco mais estreito atrás e nuca mais reta
+        d.x -= x * 0.06 * (1 - frente)
+        # testa/arcada
+        d.y -= 0.006 * f * gauss((z - (z_olho + 0.022)) ** 2, 0.014) * gauss(x * x, 0.05)
+        # olhos fundos
+        for sx in (1, -1):
+            d.y += 0.009 * f * gauss((x - sx * 0.032) ** 2 + (z - z_olho) ** 2, 0.015)
+        # nariz: dorso do meio dos olhos até a ponta
+        t = max(0.0, min(1.0, (z_olho - z) / (z_olho - z_nariz)))
+        if z < z_olho + 0.01 and z > z_nariz - 0.02:
+            d.y -= f * (0.006 + 0.014 * t) * gauss(x * x, 0.0085 + 0.007 * t) * gauss(max(0.0, z_nariz - 0.004 - z) ** 2, 0.008)
+        # maçãs do rosto
+        for sx in (1, -1):
+            d.y -= 0.004 * f * gauss((x - sx * 0.045) ** 2 + (z - (z_nariz + 0.008)) ** 2, 0.02)
+        # boca (lábios levemente para a frente) e sulco abaixo
+        d.y -= 0.004 * f * gauss(x * x, 0.022) * gauss((z - z_boca) ** 2, 0.008)
+        d.y += 0.002 * f * gauss(x * x, 0.02) * gauss((z - (z_boca - 0.014)) ** 2, 0.005)
+        # queixo e mandíbula
+        d.y -= 0.007 * f * gauss(x * x, 0.022) * gauss((z - z_queixo) ** 2, 0.012)
+        if z < z_nariz:
+            d.x += x * 0.08 * gauss((z - (z_queixo + 0.02)) ** 2, 0.03) * (1 - f * 0.5)
+        me.vertices[i].co = inv @ (c + d)
+    return lo, hi, z_olho
+
+
+def pele_base():
+    """O personagem do Mixamo num corpo só: cascas fundidas (remesh), pesos transferidos, rosto esculpido e reduzido."""
+    copias = []
+    for b in BASE:
+        o = b.copy()
+        o.data = b.data.copy()
+        bpy.context.scene.collection.objects.link(o)
+        copias.append(o)
+    selecionar(copias, copias[0])
+    bpy.ops.object.join()
+    fonte = bpy.context.view_layer.objects.active
+    ob = fonte.copy()
+    ob.data = fonte.data.copy()
     bpy.context.scene.collection.objects.link(ob)
-    sk = ob.modifiers.new('skin', 'SKIN')
-    sk.use_smooth_shade = True
-    for i, n in enumerate(nomes):
-        d = me.skin_vertices[0].data[i]
-        d.radius = (nos[n][1], nos[n][2])
-        d.use_root = n == 'quadril'
-    ob.modifiers.new('sub', 'SUBSURF').levels = 2
-    aplicar(ob)
-    dec = ob.modifiers.new('dec', 'DECIMATE')
-    dec.ratio = 0.62
-    aplicar(ob)
-
-    # Cortes retos onde o uniforme muda (alturas no tronco/pernas; distância no braço em pose T)
-    ombro_x = abs(P('LeftArm').x)
-    alt_cintura = P('Spine').z + 0.02
-    alt_calcao = P('LeftUpLeg').lerp(P('LeftLeg'), 0.55).z
-    alt_meiao = P('LeftLeg').z - 0.03
-    manga = ombro_x + (0.5 if goleiro else 0.17)
-    bm = bmesh.new()
-    bm.from_mesh(ob.data)
-    for z in (alt_cintura, alt_calcao, alt_meiao, P('Neck').z + 0.015):
-        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, z), plane_no=(0, 0, 1))
-    for sx in (1, -1):
-        for xc in (manga, manga + 0.025):
-            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(sx * xc, 0, 0), plane_no=(1, 0, 0))
-    bm.to_mesh(ob.data)
-    bm.free()
-    for m in ORDEM:
-        ob.data.materials.append(M[m])
-    for p in ob.data.polygons:
-        c = p.center
-        ax = abs(c.x)
-        if c.z > P('Neck').z + 0.015:
-            mat = 'pele'
-        elif ax > ombro_x - 0.02 and c.z > P('LeftArm').z - 0.13:  # braço (horizontal na pose T)
-            if ax < manga:
-                mat = 'camisa'
-            elif ax < manga + 0.025 and not goleiro:
-                mat = 'detalhe'
-            else:
-                mat = 'camisa' if goleiro and ax < manga else 'pele'
-        elif c.z > alt_cintura:
-            mat = 'camisa'
-        elif c.z > alt_calcao:
-            mat = 'calcao'
-        elif c.z > alt_meiao:
-            mat = 'pele'
-        else:
-            mat = 'meiao'
-        p.material_index = IDX[mat]
-    # Calção folgado e camisa um pouco solta
+    escala = ob.matrix_world.to_scale().x
+    ob.data.remesh_voxel_size = VOXEL / escala
+    selecionar([ob])
+    bpy.ops.object.voxel_remesh()
+    # Suaviza as emendas (bolas das articulações, "viseira" do rosto)
+    lisa = ob.modifiers.new('lisa', 'LAPLACIANSMOOTH')
+    lisa.lambda_factor = 0.6
+    lisa.iterations = 8
+    lisa.use_volume_preserve = True
+    bpy.ops.object.modifier_move_to_index(modifier='lisa', index=0)
+    bpy.ops.object.modifier_apply(modifier='lisa')
+    # Pesos do esqueleto vindos do original
+    for g in fonte.vertex_groups:
+        if g.name not in ob.vertex_groups:
+            ob.vertex_groups.new(name=g.name)
+    dt = ob.modifiers.new('pesos', 'DATA_TRANSFER')
+    dt.object = fonte
+    dt.use_vert_data = True
+    dt.data_types_verts = {'VGROUP_WEIGHTS'}
+    dt.vert_mapping = 'POLYINTERP_NEAREST'
+    dt.layers_vgroup_select_src = 'ALL'
+    dt.layers_vgroup_select_dst = 'NAME'
+    bpy.ops.object.modifier_move_to_index(modifier='pesos', index=0)
+    bpy.ops.object.modifier_apply(modifier='pesos')
+    bpy.data.objects.remove(fonte)
+    mw = ob.matrix_world.copy()
+    inv = mw.inverted()
+    dono = [osso_dominante(ob, v) for v in ob.data.vertices]
+    esculpir_rosto(ob, mw, inv, dono)
+    z_joelho, z_quadril, z_peito = P('LeftLeg').z, P('Hips').z, P('Spine2').z
     for v in ob.data.vertices:
-        c = v.co
-        if alt_calcao < c.z < alt_cintura + 0.02 and abs(c.x) < ombro_x - 0.03:
-            eixo = 0.0 if c.z > P('Hips').z - 0.04 else math.copysign(abs(P('LeftUpLeg').x), c.x)
-            c.x = eixo + (c.x - eixo) * 1.14
-            c.y *= 1.1
+        c = mw @ v.co
+        if not (z_joelho < c.z < z_peito) or abs(c.x) > 0.3:
+            continue
+        if c.z < z_quadril:
+            w = (c.z - z_joelho) / (z_quadril - z_joelho)
+        else:
+            w = 1 - (c.z - z_quadril) / (z_peito - z_quadril)
+        w = w * w * (3 - 2 * w)
+        c.x *= 1 - 0.18 * w
+        # nádegas do manequim (atrás = +Y) bem mais contidas; frente só um pouco
+        dy = c.y - P('Hips').y
+        c.y = P('Hips').y + dy * (1 - (0.22 if dy > 0 else 0.06) * w)
+        v.co = inv @ c
+    # Reduz para o navegador
+    tris = sum(len(p.vertices) - 2 for p in ob.data.polygons)
+    dec = ob.modifiers.new('dec', 'DECIMATE')
+    dec.ratio = min(1.0, TRIS / tris)
+    bpy.ops.object.modifier_move_to_index(modifier='dec', index=0)
+    bpy.ops.object.modifier_apply(modifier='dec')
+    bpy.ops.object.vertex_group_limit_total(group_select_mode='ALL', limit=4)
+    bpy.ops.object.vertex_group_normalize_all(group_select_mode='ALL', lock_active=False)
+    print('pele base: remesh', tris, 'tris ->', sum(len(p.vertices) - 2 for p in ob.data.polygons))
+    return ob
 
+
+def corpo(base, goleiro: bool):
+    """Cópia da pele base vestida com o uniforme."""
+    ob = base.copy()
+    ob.data = base.data.copy()
+    bpy.context.scene.collection.objects.link(ob)
+    ob.name = 'goleiro_corpo' if goleiro else 'jogador_corpo'
+    selecionar([ob])
+
+    me = ob.data
+    me.materials.clear()
+    for m in ORDEM:
+        me.materials.append(M[m])
+    mw = ob.matrix_world.copy()
+    inv = mw.inverted()
+    nm = mw.to_3x3().inverted().transposed()
+    mundo = [mw @ v.co for v in me.vertices]
+    normal = [(nm @ v.normal).normalized() for v in me.vertices]
+    dono = [osso_dominante(ob, v) for v in me.vertices]
+
+    ombro_x = abs(P('LeftArm').x)
+    pulso_x = abs(P('LeftHand').x)
+    alt_pescoco = P('Neck').z + 0.03
+    alt_cintura = P('Hips').z + 0.07
+    alt_calcao = P('LeftUpLeg').lerp(P('LeftLeg'), 0.5).z
+    alt_meiao = P('LeftLeg').z - 0.05
+    alt_tornozelo = P('LeftFoot').z + 0.035
+    manga = ombro_x + (pulso_x - ombro_x) * (0.97 if goleiro else 0.36)
+    braco_z = P('LeftArm').z
+    peito_z = P('Spine2').z
+    # um plano z = const no mundo, visto no espaço local: normal = (M^T) z
+    nm_local_z = (mw.to_3x3().transposed() @ Vector((0, 0, 1))).normalized()
+    nm_local_x = (mw.to_3x3().transposed() @ Vector((1, 0, 0))).normalized()
+    nm_local_y = (mw.to_3x3().transposed() @ Vector((0, 1, 0))).normalized()
+
+    pescoco = P('Neck')
+
+    def regiao(c, d):
+        ax = abs(c.x)
+        dist = math.hypot(c.x - pescoco.x, c.y - pescoco.y)
+        if d in ('Head', 'HeadTop_End') or (c.z > alt_pescoco and dist < 0.075):
+            return 'pele'
+        if ax > ombro_x - 0.02 and abs(c.z - braco_z) < 0.14 and d not in ('Spine2', 'Spine1', 'Neck'):  # braço (pose T)
+            if ax > pulso_x - 0.01 or 'Hand' in d or any(x in d for x in DEDOS):
+                return 'luva' if goleiro else 'pele'
+            if ax < manga - 0.03:
+                return 'camisa'
+            if ax < manga:
+                return 'camisa' if goleiro else 'detalhe'
+            return 'pele'
+        if c.z > alt_pescoco - 0.025 and dist < 0.09:
+            return 'detalhe'  # gola
+        if c.z > alt_cintura:
+            return 'camisa'
+        if c.z > alt_calcao:
+            return 'calcao'
+        if c.z > alt_meiao + 0.06:
+            return 'pele'
+        if c.z > alt_meiao + 0.035:
+            return 'detalhe'  # faixa no alto do meião
+        if c.z > alt_tornozelo:
+            return 'meiao'
+        if c.z < 0.018:
+            return 'sola'
+        return 'chuteira'
+
+    # Cortes retos onde o uniforme muda (bainhas limpas, sem serrilhado dos triângulos)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    cortes_z = [alt_pescoco - 0.025, alt_pescoco, alt_cintura, alt_calcao, alt_meiao + 0.06, alt_meiao + 0.035, alt_tornozelo, 0.018]
+    for z in cortes_z:
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=inv @ Vector((0, 0, z)), plane_no=nm_local_z)
+    for sx in (1, -1):
+        for xc in (manga - 0.03, manga, pulso_x - 0.01):
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=inv @ Vector((sx * xc, 0, braco_z)), plane_no=nm_local_x)
+    bm.to_mesh(me)
+    bm.free()
+    mundo = [mw @ v.co for v in me.vertices]
+    dono = [osso_dominante(ob, v) for v in me.vertices]
+    # Linha do cabelo (testa, têmporas, acima das orelhas, nuca): cortes só nas faces da cabeça
+    cab = [mundo[i] for i in range(len(me.vertices)) if dono[i] in ('Head', 'HeadTop_End')]
+    topo = max(c.z for c in cab)
+    meio_y = (min(c.y for c in cab) + max(c.y for c in cab)) / 2
+    z_testa, z_orelha, z_nuca = topo - 0.052, topo - 0.098, topo - 0.19
+    y_tempora, y_atras = meio_y - 0.03, meio_y + 0.035
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    dv = bm.verts.layers.deform.active
+
+    def da_cabeca(f):
+        return sum(1 for v in f.verts if dono_bm(v) == 'Head') * 2 > len(f.verts)
+
+    nomes_grupos = {g.index: g.name.replace('mixamorig:', '') for g in ob.vertex_groups}
+
+    def dono_bm(v):
+        d = v[dv]
+        return nomes_grupos[max(d.keys(), key=lambda k: d[k])] if len(d) else ''
+
+    for co, no in (((0, 0, z_testa), nm_local_z), ((0, 0, z_orelha), nm_local_z), ((0, 0, z_nuca), nm_local_z), ((0, y_tempora, 0), nm_local_y), ((0, y_atras, 0), nm_local_y)):
+        faces = [f for f in bm.faces if da_cabeca(f)]
+        geom = list({v for f in faces for v in f.verts}) + list({e for f in faces for e in f.edges}) + faces
+        bmesh.ops.bisect_plane(bm, geom=geom, plane_co=inv @ Vector(co), plane_no=no)
+    bm.to_mesh(me)
+    bm.free()
+    mundo = [mw @ v.co for v in me.vertices]
+    normal = [(nm @ v.normal).normalized() for v in me.vertices]
+    dono = [osso_dominante(ob, v) for v in me.vertices]
+
+    def cabelo(c):
+        if c.y < y_tempora:
+            return c.z > z_testa
+        if c.y < y_atras:
+            return c.z > z_orelha
+        return c.z > z_nuca
+
+    reg_face = []
+    for p in me.polygons:
+        c = sum((mundo[i] for i in p.vertices), Vector()) / len(p.vertices)
+        ds = [dono[i] for i in p.vertices]
+        d = max(ds, key=ds.count)
+        r = regiao(c, d)
+        if r == 'pele' and d in ('Head', 'HeadTop_End') and cabelo(c):
+            r = 'cabelo'
+        p.material_index = IDX[r]
+        reg_face.append(r)
+    # Região de cada vértice = a peça mais "de fora" entre as faces dele
+    camada = {'pele': 0, 'cabelo': 1, 'meiao': 1, 'chuteira': 2, 'sola': 2, 'luva': 2, 'camisa': 3, 'detalhe': 3, 'calcao': 4}
+    reg_v = ['pele'] * len(me.vertices)
+    for p, r in zip(me.polygons, reg_face):
+        for i in p.vertices:
+            if camada.get(r, 0) > camada.get(reg_v[i], 0):
+                reg_v[i] = r
+    # Volume do uniforme: cada peça sai um pouco da pele, ao longo da normal
+    for i, v in enumerate(me.vertices):
+        r = reg_v[i]
+        c = mundo[i]
+        folga = 0.0
+        if r in ('camisa', 'detalhe'):
+            folga = 0.008
+            if alt_cintura < c.z < peito_z and abs(c.x) < ombro_x:
+                # a camisa cai reta do peito até a cintura (esconde a cintura fina do manequim)
+                k = (peito_z - c.z) / max(0.01, peito_z - alt_cintura)
+                folga += 0.034 * k
+        elif r == 'calcao':
+            k = max(0.0, min(1.0, (alt_cintura - c.z) / max(0.01, alt_cintura - alt_calcao)))
+            folga = 0.006 + 0.008 * k
+        elif r == 'meiao':
+            folga = 0.004
+        elif r in ('chuteira', 'sola'):
+            folga = 0.007
+        elif r == 'luva':
+            folga = 0.012
+        elif r == 'cabelo':
+            folga = 0.004
+        if folga:
+            v.co = inv @ (c + normal[i] * folga)
+    for p in me.polygons:
+        p.use_smooth = True
+
+    # Orelhas, nariz e sobrancelhas (presos 100% ao osso da cabeça)
+    cab = [mundo[i] for i in range(len(me.vertices)) if dono[i] in ('Head', 'HeadTop_End')]
+    lo = Vector((min(c.x for c in cab), min(c.y for c in cab), min(c.z for c in cab)))
+    hi = Vector((max(c.x for c in cab), max(c.y for c in cab), max(c.z for c in cab)))
+    print(ob.name, 'cabeça', tuple(round(x, 3) for x in lo), tuple(round(x, 3) for x in hi))
+    cc = (lo + hi) / 2
+    raios = (hi - lo) / 2
     extras = []
 
-    def elipse(nome, centro, raios, mat, u=20, v=12, giro=None, osso='Head'):
+    def elipse(nome, centro, r3, mat, u=16, v=10):
         bm = bmesh.new()
         bmesh.ops.create_uvsphere(bm, u_segments=u, v_segments=v, radius=1.0)
         for vv in bm.verts:
-            vv.co = Vector((vv.co.x * raios[0], vv.co.y * raios[1], vv.co.z * raios[2]))
-        if giro:
-            bmesh.ops.rotate(bm, verts=bm.verts, matrix=giro)
-        for vv in bm.verts:
-            vv.co += centro
+            vv.co = Vector((vv.co.x * r3[0], vv.co.y * r3[1], vv.co.z * r3[2])) + centro
         o = bpy.data.objects.new(nome, bpy.data.meshes.new(nome))
         bm.to_mesh(o.data)
         bm.free()
         bpy.context.scene.collection.objects.link(o)
+        o.matrix_world = mw
+        o.data.transform(inv)
         for m in ORDEM:
             o.data.materials.append(M[m])
-        for p in o.data.polygons:
-            p.material_index = IDX[mat]
-        suave(o, 85)
-        o.vertex_groups.new(name='fixo:' + osso).add(list(range(len(o.data.vertices))), 1.0, 'REPLACE')
+        for pp in o.data.polygons:
+            pp.material_index = IDX[mat]
+            pp.use_smooth = True
+        o.vertex_groups.new(name='mixamorig:Head').add(list(range(len(o.data.vertices))), 1.0, 'REPLACE')
         extras.append(o)
         return o
 
-    # Cabeça (frente = -Y do Blender)
-    cc = P('Head') + Vector((0, -0.012, 0.095))
-    elipse('cranio', cc, (0.098, 0.112, 0.118), 'pele', 28, 18)
-    elipse('mandibula', cc + Vector((0, -0.028, -0.062)), (0.074, 0.072, 0.05), 'pele')
-    elipse('nariz', cc + Vector((0, -0.106, -0.012)), (0.016, 0.022, 0.026), 'pele', 10, 6)
-    for s in (1, -1):
-        elipse('orelha', cc + Vector((s * 0.097, 0.005, -0.005)), (0.016, 0.022, 0.03), 'pele', 10, 6)
-        elipse('olho', cc + Vector((s * 0.036, -0.09, 0.012)), (0.018, 0.011, 0.014), 'olho', 12, 8)
-        elipse('iris', cc + Vector((s * 0.036, -0.1, 0.012)), (0.009, 0.005, 0.0105), 'iris', 10, 6)
-        elipse('sobrancelha', cc + Vector((s * 0.039, -0.096, 0.04)), (0.024, 0.009, 0.006), 'cabelo', 8, 4)
-        # Mãos (luvas no goleiro): ao longo do braço, que está na horizontal na pose T
-        lado = 'Left' if s > 0 else 'Right'
-        mao = P(lado + 'Hand')
-        if goleiro:
-            elipse('luva', mao + Vector((s * 0.075, -0.005, 0)), (0.085, 0.045, 0.055), 'luva', 16, 10, osso=lado + 'Hand')
-        else:
-            elipse('mao', mao + Vector((s * 0.058, -0.005, -0.004)), (0.064, 0.03, 0.036), 'pele', 14, 8, osso=lado + 'Hand')
-            elipse('dedao', mao + Vector((s * 0.03, -0.032, -0.006)), (0.03, 0.014, 0.014), 'pele', 8, 6, osso=lado + 'Hand')
-        # Chuteira: do tornozelo até a ponta do pé
-        pe = P(('Left' if s > 0 else 'Right') + 'Foot')
-        ponta = P(('Left' if s > 0 else 'Right') + 'ToeBase', cauda=True)
-        meio = (pe + ponta) / 2
-        meio.z = 0.05
-        comp = max(0.24, (Vector((ponta.x, ponta.y, 0)) - Vector((pe.x, pe.y, 0))).length + 0.06)
-        elipse('chuteira', meio + Vector((0, 0, 0.01)), (0.05, comp / 2, 0.048), 'chuteira', 18, 10, osso=lado + 'Foot')
-        elipse('sola', meio + Vector((0, 0, -0.03)), (0.053, comp / 2 + 0.004, 0.013), 'sola', 14, 6, osso=lado + 'Foot')
-    # Gola
-    bm = bmesh.new()
-    bmesh.ops.create_cone(bm, cap_ends=False, segments=20, radius1=0.074, radius2=0.064, depth=0.035)
-    for v in bm.verts:
-        v.co += P('Neck') + Vector((0, -0.004, 0.0))
-    g = bpy.data.objects.new('gola', bpy.data.meshes.new('gola'))
-    bm.to_mesh(g.data)
-    bm.free()
-    bpy.context.scene.collection.objects.link(g)
-    for m in ORDEM:
-        g.data.materials.append(M[m])
-    for p in g.data.polygons:
-        p.material_index = IDX['detalhe']
-    g.vertex_groups.new(name='fixo:Spine2').add(list(range(len(g.data.vertices))), 1.0, 'REPLACE')
-    extras.append(g)
-
+    topo = hi.z
+    z_olho = topo - 0.118
+    for sx in (1, -1):
+        elipse('orelha', Vector((sx * (hi.x - 0.004), cc.y + 0.008, z_olho - 0.022)), (0.011, 0.02, 0.03), 'pele', 10, 6)
+        # olho: no fundo da órbita esculpida (frente da cabeça naquele ponto)
+        perto = [mundo[i].y for i in range(len(me.vertices)) if dono[i] == 'Head' and abs(mundo[i].x - sx * 0.032) < 0.008 and abs(mundo[i].z - z_olho) < 0.008]
+        y_olho = min(perto) if perto else lo.y + 0.02
+        elipse('olho', Vector((sx * 0.032, y_olho + 0.004, z_olho)), (0.0118, 0.005, 0.0058), 'olho', 12, 8)
+        elipse('iris', Vector((sx * 0.031, y_olho - 0.0012, z_olho)), (0.0056, 0.0028, 0.0056), 'iris', 10, 6)
+        elipse('sobrancelha', Vector((sx * 0.034, y_olho - 0.004, z_olho + 0.02)), (0.022, 0.007, 0.0045), 'cabelo', 8, 4)
+    casca = None
+    if not goleiro:
+        casca = ob.copy()
+        casca.data = me.copy()
+        bpy.context.scene.collection.objects.link(casca)
+        casca.name = 'cabelo_volume'
+        bm = bmesh.new()
+        bm.from_mesh(casca.data)
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index != IDX['cabelo']], context='FACES')
+        bm.normal_update()
+        for v in bm.verts:
+            w = mw @ v.co
+            n = (nm @ v.normal).normalized()
+            alto = max(0.0, min(1.0, (w.z - z_orelha) / (topo - z_orelha)))
+            v.co = inv @ (w + n * (0.008 + 0.016 * alto))
+        bm.to_mesh(casca.data)
+        bm.free()
+        casca.data.materials.clear()
+        casca.data.materials.append(M['cabelo'])
+        for pp in casca.data.polygons:
+            pp.material_index = 0
+            pp.use_smooth = True
     selecionar([ob] + extras, ob)
     bpy.ops.object.join()
     ob = bpy.context.view_layer.objects.active
-    suave(ob, 60)
-    # Pesos automáticos no esqueleto do Mixamo
-    selecionar([ob, arm], arm)
-    bpy.ops.object.parent_set(type='ARMATURE_AUTO')
-    # Peças separadas (cabeça, mãos, chuteiras, gola) ficam 100% no osso delas
-    fixos = {g.index: 'mixamorig:' + g.name.split(':', 1)[1] for g in ob.vertex_groups if g.name.startswith('fixo:')}
-    alvo_idx = {g.name: g.index for g in ob.vertex_groups}
-    for v in ob.data.vertices:
-        f = next((fixos[gg.group] for gg in v.groups if gg.group in fixos and gg.weight > 0.5), None)
-        if not f:
-            continue
-        for gg in list(v.groups):
-            ob.vertex_groups[gg.group].remove([v.index])
-        ob.vertex_groups[alvo_idx[f]].add([v.index], 1.0, 'REPLACE')
-    for i in sorted(fixos, reverse=True):
-        ob.vertex_groups.remove(ob.vertex_groups[i])
-    sem = [g.name for g in ob.vertex_groups if not any(gg.group == g.index and gg.weight > 0.01 for v in ob.data.vertices for gg in v.groups)]
-    print(ob.name, 'tris', sum(len(p.vertices) - 2 for p in ob.data.polygons), 'grupos vazios', len(sem))
-    return ob
+    print(ob.name, 'tris', sum(len(p.vertices) - 2 for p in ob.data.polygons))
+    return ob, casca
 
 
+VOXEL = float(os.environ.get('MARCA_VOXEL', '0.0065'))
+TRIS = int(os.environ.get('MARCA_TRIS', '13000'))
 arm.data.pose_position = 'REST'
-jogador = corpo(False)
-goleiro = corpo(True)
-
-# Cabelos (variações) presos ao osso da cabeça
-cabelos = []
-cc = P('Head') + Vector((0, -0.012, 0.095))
-for nome, raios, dz, dy in (('cabelo_curto', (0.104, 0.118, 0.1), 0.028, 0.012), ('cabelo_volume', (0.128, 0.14, 0.122), 0.05, 0.018), ('cabelo_raspado', (0.101, 0.115, 0.092), 0.022, 0.006)):
-    bm = bmesh.new()
-    bmesh.ops.create_uvsphere(bm, u_segments=22, v_segments=14, radius=1.0)
-    apagar = [v for v in bm.verts if v.co.z < -0.62 or (v.co.y < -0.42 and v.co.z < 0.42) or (abs(v.co.x) > 0.75 and v.co.z < 0.05 and v.co.y < 0.2)]
-    bmesh.ops.delete(bm, geom=apagar, context='VERTS')
-    for v in bm.verts:
-        v.co = Vector((v.co.x * raios[0], v.co.y * raios[1], v.co.z * raios[2])) + cc + Vector((0, dy, dz))
-    o = bpy.data.objects.new(nome, bpy.data.meshes.new(nome))
-    bm.to_mesh(o.data)
-    bm.free()
-    bpy.context.scene.collection.objects.link(o)
-    o.data.materials.append(M['cabelo'])
-    suave(o, 85)
-    o.vertex_groups.new(name='mixamorig:Head').add(list(range(len(o.data.vertices))), 1.0, 'REPLACE')
-    o.parent = arm
-    o.matrix_parent_inverse = arm.matrix_world.inverted()
-    o.modifiers.new('esqueleto', 'ARMATURE').object = arm
-    cabelos.append(o)
+pele = pele_base()
+jogador, volume = corpo(pele, False)
+goleiro, _ = corpo(pele, True)
+for b in BASE + [pele]:
+    bpy.data.objects.remove(b)
+# Cabelo: o curto e o raspado são pintados no crânio; o "volume" é uma casca por cima
+cabelos = [volume]
 
 # ---- animações: importa cada .fbx, pega a ação e descarta o resto
 acoes = []
@@ -359,6 +511,9 @@ for a in acoes:
                 removidas += 1
     print('ação', a.name, 'quadros', tuple(a.frame_range), 'canais removidos', removidas)
 
+for a in list(bpy.data.actions):
+    if a not in acoes:
+        bpy.data.actions.remove(a)
 arm.data.pose_position = 'POSE'
 arm.animation_data_create()
 arm.animation_data.action = None

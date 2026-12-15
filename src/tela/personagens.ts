@@ -93,6 +93,8 @@ export class Atleta {
   readonly clipes = new Map<string, THREE.AnimationClip>();
   private mats = new Map<string, THREE.MeshStandardMaterial>();
   private ossos = new Map<string, Repouso>();
+  /** Todos os ossos com a transformação de repouso (pose T), para montar clipes de pose. */
+  private repouso: { osso: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[] = [];
   /** Matriz que leva deslocamentos do espaço do clipe para o espaço local do quadril (cm do Mixamo). */
   private paraLocalQuadril = new THREE.Matrix3();
   private qR = new THREE.Quaternion();
@@ -121,6 +123,9 @@ export class Atleta {
         return c;
       };
       m.material = Array.isArray(m.material) ? m.material.map(trocar) : trocar(m.material);
+    });
+    this.modelo.traverse((o) => {
+      if ((o as THREE.Bone).isBone) this.repouso.push({ osso: o, q: o.quaternion.clone(), p: o.position.clone() });
     });
     this.mixer = new THREE.AnimationMixer(this.modelo);
     for (const c of gltf.animations) this.registrarClipe(c);
@@ -211,6 +216,31 @@ export class Atleta {
         v[i + 2] = p.z;
       }
     }
+    this.registrarClipe(c);
+    return c;
+  }
+
+  /**
+   * Cria um clipe parado com uma pose procedural sobre o repouso (pernas retas da pose T, braços baixados
+   * pela pose). Serve de pose de espera e se mistura com os clipes do Mixamo como qualquer outro.
+   */
+  criarClipePose(nome: string, p: Pose) {
+    for (const r of this.repouso) {
+      r.osso.quaternion.copy(r.q);
+      r.osso.position.copy(r.p);
+    }
+    this.sobrepor(p, 1);
+    const trilhas: THREE.KeyframeTrack[] = [];
+    for (const r of this.repouso) {
+      const n = THREE.PropertyBinding.sanitizeNodeName(r.osso.name);
+      const q = r.osso.quaternion;
+      trilhas.push(new THREE.QuaternionKeyframeTrack(`${n}.quaternion`, [0, 1], [q.x, q.y, q.z, q.w, q.x, q.y, q.z, q.w]));
+      if (r.osso.name === O('Hips')) {
+        const v = r.osso.position;
+        trilhas.push(new THREE.VectorKeyframeTrack(`${n}.position`, [0, 1], [v.x, v.y, v.z, v.x, v.y, v.z]));
+      }
+    }
+    const c = new THREE.AnimationClip(nome, 1, trilhas);
     this.registrarClipe(c);
     return c;
   }

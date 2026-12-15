@@ -27,11 +27,15 @@ cam.lens = 45
 co = bpy.data.objects.new('c', cam)
 sc.collection.objects.link(co)
 sc.camera = co
-cenas = [('jogador', 'chute', 1), ('jogador', 'chute', 23), ('jogador', 'corrida', 10), ('goleiro', 'gol_parado', 1), ('goleiro', 'gol_mergulho_alto', 31), ('goleiro', 'gol_mergulho_baixo', 40)]
+cenas = [('jogador', 'chute', 1), ('jogador', 'chute', 23), ('goleiro', 'gol_parado', 1), ('goleiro', 'gol_mergulho_alto', 31), ('goleiro', 'gol_mergulho_baixo', 40)]
+# Cenas pela linha de comando: quem:acao:quadro ...
+if len(args) > 2:
+    cenas = [(q, a, int(f)) for q, a, f in (x.split(':') for x in args[2:])]
 for i, (quem, acao, quadro) in enumerate(cenas):
     for o in sc.objects:
         if o.type == 'MESH':
-            o.hide_render = (quem == 'jogador' and o.name.startswith('goleiro')) or (quem == 'goleiro' and o.name.startswith('jogador')) or o.name in ('cabelo_volume', 'cabelo_raspado')
+            nomes = o.name + ' ' + (o.parent.name if o.parent else '')
+            o.hide_render = ('goleiro' in nomes if quem == 'jogador' else 'jogador' in nomes) or 'cabelo_' in nomes
     arm.animation_data.action = bpy.data.actions[acao]
     sc.frame_set(quadro)
     alvo = arm.matrix_world @ arm.pose.bones['mixamorig:Hips'].head
