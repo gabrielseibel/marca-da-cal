@@ -1009,7 +1009,7 @@ class Jogo {
       },
       qualidadeDoTempo,
       /** Depuração visual: acesso à cena e à câmera. */
-      depuracao: () => ({ cena: j.cena, cams: j.cams }),
+      depuracao: () => ({ cena: j.cena, cams: j.cams, lance: j.lance }),
     };
   }
 }

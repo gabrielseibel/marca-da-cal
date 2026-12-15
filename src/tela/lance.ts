@@ -8,7 +8,7 @@ import type { Zona } from '../jogo/tipos';
 import { montarTrajetoria, posicaoEm, velocidadeEm, tempoNoPlanoZ, GRAVIDADE, type Trajetoria, type V3 } from '../jogo/trajetoria';
 import type { Cobranca } from '../jogo/partida';
 import { ehGol } from '../jogo/tipos';
-import { Atleta, poseComemora, poseLamenta, type Camada } from './personagens';
+import { Atleta, poseComemora, poseLamenta, poseParado, type Camada } from './personagens';
 import { PROF_REDE_CHAO, PROF_REDE_TOPO } from './cena';
 import type { Recursos } from './recursos';
 
@@ -114,6 +114,17 @@ const T_CONTATO = 0.753;
 const BOLA_NO_CLIPE = new THREE.Vector3(-1.06, RB, 2.62);
 /** Enquanto o balanço não chega, o batedor segura um pouco antes de armar o chute. */
 const T_SEGURA = 0.6;
+/**
+ * A cobrança do Mixamo começa com dois passos de corrida que se repetem (o quadro 1 casa com o 15).
+ * A corrida é esse ciclo repetido, recuado a cada volta — nada do "Strike Forward Jog", que tem um
+ * chute embutido no meio (era o "chute no ar" antes da cobrança).
+ */
+const CICLO = 14 / 30;
+/** Mistura na emenda de cada volta do ciclo (s) e do repouso para a corrida (ms). */
+const EMENDA = 0.1;
+const ARRANQUE_MS = 280;
+/** Goleiro um pouco mais alto que o batedor (o corpo do Mixamo tem 1,82 m; goleiro fica com ~1,91 m). */
+const ESC_GOLEIRO = 1.05;
 /** Goleiro: linha de partida (z do quadril) e quanto do avanço para a frente dos clipes é mantido. */
 const Z_GOLEIRO_BASE = 0.1;
 const AVANCO_GOLEIRO = 0.3;
@@ -141,8 +152,10 @@ export class Lance {
   private traveDisparada = new WeakSet<Cobranca>();
   private giro = 0;
   private ultimoP = new THREE.Vector3();
-  /** Clipes de corrida emendados no chute, por duração da corrida (ms). */
-  private corridas = new Map<number, { corrida: string; espera: string }>();
+  /** Cobrança recuada k voltas do ciclo de corrida (índice k). */
+  private ciclos: string[] = ['chute'];
+  /** Pose de espera (parado) encaixada no começo da corrida, por duração da corrida (ms). */
+  private esperas = new Map<number, string>();
   /** Mãos no quadro de alcance de cada clipe de defesa (espaço do clipe). */
   private maosNoAlcance = new Map<string, THREE.Vector3>();
 
@@ -170,8 +183,11 @@ export class Lance {
       this.goleiro.derivarClipe(base, nome, new THREE.Vector3(), AVANCO_GOLEIRO);
     for (const d of this.defesas()) {
       const [e, dd] = this.goleiro.medir(d.clipe, d.alcance, ['LeftHand', 'RightHand']);
-      this.maosNoAlcance.set(d.clipe, e.add(dd).multiplyScalar(0.5));
+      this.maosNoAlcance.set(d.clipe, e.add(dd).multiplyScalar(0.5 * ESC_GOLEIRO));
     }
+    this.goleiro.raiz.scale.setScalar(ESC_GOLEIRO);
+    // Batedor esperando a vez: de pé, braços soltos (nenhum clipe do Mixamo tem essa pose)
+    this.batedor.criarClipePose('parado', poseParado(0));
     this.goleiro.raiz.position.set(0, 0, Z_GOLEIRO_BASE);
   }
 
@@ -204,27 +220,46 @@ export class Lance {
     }
   }
 
-  /** Clipes de corrida e de espera emendados no chute para uma duração de corrida. */
-  private corridaPara(durMs: number) {
-    const dj = Math.max(250, Math.round(durMs - T_CONTATO * 1000));
-    let c = this.corridas.get(dj);
-    if (!c) {
-      const b = this.batedor;
-      const [quadrilChute] = b.medir('chute', 0, ['Hips']);
-      const [quadrilFimCorrida] = b.medir('corrida', dj / 1000, ['Hips']);
-      const d = quadrilChute.clone().sub(quadrilFimCorrida);
+  /** A cobrança recuada k voltas do ciclo de corrida (o quadril volta o que o ciclo avança). */
+  private ciclo(k: number) {
+    const b = this.batedor;
+    while (this.ciclos.length <= k) {
+      const n = this.ciclos.length;
+      const [ini, fim] = [b.medir('chute', 0, ['Hips'])[0], b.medir('chute', CICLO, ['Hips'])[0]];
+      const d = ini.sub(fim).multiplyScalar(n);
       d.y = 0;
-      const nomeCorrida = `corrida_${dj}`;
-      b.derivarClipe('corrida', nomeCorrida, d);
-      const [quadrilInicio] = b.medir(nomeCorrida, 0, ['Hips']);
-      const e = quadrilInicio.clone().sub(quadrilChute);
-      e.y = 0;
-      const nomeEspera = `espera_${dj}`;
-      b.derivarClipe('chute', nomeEspera, e);
-      c = { corrida: nomeCorrida, espera: nomeEspera };
-      this.corridas.set(dj, c);
+      b.derivarClipe('chute', `ciclo_${n}`, d);
+      this.ciclos.push(`ciclo_${n}`);
     }
-    return { ...c, dj };
+    return this.ciclos[k];
+  }
+
+  /** Corrida + chute no "tempo do clipe" u (u = T_CONTATO no contato; u < 0 são as voltas antes). */
+  private poseCorrida(u: number, peso: number, camadas: Camada[]) {
+    const k = u < 0 ? Math.min(8, Math.ceil(-u / CICLO - 1e-6)) : 0;
+    const t = u + k * CICLO;
+    // Na emenda, mistura com o fim da volta anterior (mesma pose, quadril no mesmo lugar)
+    const w = t < EMENDA ? smooth(t / EMENDA) : 1;
+    camadas.push({ clipe: this.ciclo(k), t, peso: peso * w });
+    if (w < 1) camadas.push({ clipe: this.ciclo(k + 1), t: t + CICLO, peso: peso * (1 - w) });
+  }
+
+  /** Pose de espera (de pé) com o quadril onde a corrida começa. */
+  private esperaPara(durMs: number) {
+    let nome = this.esperas.get(durMs);
+    if (!nome) {
+      const b = this.batedor;
+      const u0 = T_CONTATO - durMs / 1000;
+      const k = u0 < 0 ? Math.ceil(-u0 / CICLO - 1e-6) : 0;
+      const [inicio] = b.medir(this.ciclo(k), u0 + k * CICLO, ['Hips']);
+      const [parado] = b.medir('parado', 0, ['Hips']);
+      const d = inicio.sub(parado);
+      d.y = 0;
+      nome = `espera_${durMs}`;
+      b.derivarClipe('parado', nome, d);
+      this.esperas.set(durMs, nome);
+    }
+    return nome;
   }
 
   /** Trajetória da cobrança (guardada para não recalcular). */
@@ -262,33 +297,32 @@ export class Lance {
   private animarBatedor(c: Cobranca | null, m: Momento) {
     const b = this.batedor;
     const dur = c?.duracaoCorrida ?? CONFIG.chute.duracaoCorridaMs;
-    const { corrida, espera, dj } = this.corridaPara(dur);
+    const espera = this.esperaPara(dur);
     if (!c || c.inicioCorrida === null || m.t < c.inicioCorrida) {
       b.amostrar([{ clipe: espera, t: 0, peso: 1 }]);
+      b.sobrepor(poseParado(m.tReal), 1); // respira
       return;
     }
     const inicio = c.inicioCorrida;
     const te = m.t - this.pausa(c, m.t); // tempo "efetivo" (para durante a paradinha)
-    const tk = inicio + dj;
+    // tk: começo da última volta (u = 0), de onde a cobrança segue até o contato
+    const tk = inicio + Math.max(0, dur - T_CONTATO * 1000);
     const pausaTotal = c.paradinha?.fim != null ? c.paradinha.fim - c.paradinha.inicio : 0;
     let tc: number;
     if (c.tSaida !== null) tc = c.tSaida - this.pausa(c, c.tSaida);
     else tc = Math.max((c.ideal ?? tk + 753) - pausaTotal, te + 150);
-    const camadas: Camada[] = [];
-    if (te < tk) {
-      const w = Math.min(1, (te - inicio) / 150);
-      camadas.push({ clipe: espera, t: 0, peso: 1 - w }, { clipe: corrida, t: (te - inicio) / 1000, peso: w });
-    } else {
-      let tChute: number;
-      if (te >= tc) tChute = T_CONTATO + (te - tc) / 1000;
-      else {
-        const ritmo = Math.min(1.8, Math.max(0.6, (T_CONTATO * 1000) / Math.max(1, tc - tk)));
-        tChute = ((te - tk) / 1000) * ritmo;
-        if (c.tSaida === null) tChute = Math.min(tChute, T_SEGURA);
-      }
-      const w = Math.min(1, (te - tk) / 120);
-      camadas.push({ clipe: corrida, t: dj / 1000, peso: 1 - w }, { clipe: 'chute', t: tChute, peso: w });
+    let u: number;
+    if (te < tk) u = Math.min(0, T_CONTATO - dur / 1000) + (te - inicio) / 1000;
+    else if (te >= tc) u = T_CONTATO + (te - tc) / 1000;
+    else {
+      const ritmo = Math.min(1.8, Math.max(0.6, (T_CONTATO * 1000) / Math.max(1, tc - tk)));
+      u = ((te - tk) / 1000) * ritmo;
+      if (c.tSaida === null) u = Math.min(u, T_SEGURA);
     }
+    const camadas: Camada[] = [];
+    const w = smooth(Math.min(1, (te - inicio) / ARRANQUE_MS));
+    if (w < 1) camadas.push({ clipe: espera, t: 0, peso: 1 - w });
+    this.poseCorrida(u, w, camadas);
     b.amostrar(camadas);
     // Reação depois do resultado
     if (m.tResultado !== null && m.t >= m.tResultado && c.desfecho && !c.repetir) {
@@ -323,7 +357,7 @@ export class Lance {
   private animarGoleiro(c: Cobranca | null, m: Momento) {
     const g = this.goleiro;
     const ocioso: Camada = { clipe: 'gol_parado', t: (m.t / 1000) % g.duracao('gol_parado'), peso: 1 };
-    g.raiz.scale.x = 1;
+    g.raiz.scale.x = ESC_GOLEIRO;
     g.raiz.position.set(0, 0, Z_GOLEIRO_BASE);
     if (!c) {
       g.amostrar([ocioso]);
@@ -348,7 +382,7 @@ export class Lance {
     const dt = (m.t - inicio) / 1000;
     const tClipe = dt <= DUR_MERGULHO ? def.lancamento + (dt / DUR_MERGULHO) * (def.alcance - def.lancamento) : def.alcance + (dt - DUR_MERGULHO);
     const w = Math.min(1, dt / 0.1);
-    g.raiz.scale.x = def.espelhar ? -1 : 1;
+    g.raiz.scale.x = def.espelhar ? -ESC_GOLEIRO : ESC_GOLEIRO;
     // Leva as mãos até o alvo (a bola, se defendeu) — o clipe chega perto e a raiz corrige o resto
     const maos = this.maosNoAlcance.get(def.clipe)!.clone();
     if (def.espelhar) maos.x = -maos.x;
