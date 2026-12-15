@@ -26,7 +26,10 @@ npm run arte          # Blender (sem interface) gera a arte em arte/saida e otim
 
 ## Arte (Blender → navegador)
 
-- `arte/gerar.py` cria tudo por código. Coordenadas do jogo convertidas com `T(x, y, z)` (Blender é z para cima).
+- `npm run arte` roda `arte/gerar_tudo.mjs`: `estadio_v2.py` (estádio CC0 adaptado + bake), `atleta.py` (corpo no esqueleto do Mixamo + 14 animações dos .fbx), `bola_v2.py`, `gerar.py torcedor` e depois `otimizar.mjs`. Os arquivos de terceiros ficam fora do git (`arte/terceiros`, .fbx em Downloads ou `MARCA_FBX`).
+- Armadilhas do estádio de terceiros: aplicar os modificadores (espelho!) antes de apagar os vazios; tirar Subdivision/Bevel (multiplicam triângulos); exportar sem normais (luz assada); cadeiras em objeto separado (UV 0 = textura, UV 1 = luz; o estádio só tem UV 0 = luz).
+- Atleta: o nome do corpo vem no grupo pai da malha (uma malha por material); animação amostrada por tempo (`Atleta.amostrar`), clipes derivados com o quadril deslocado para emendar corrida→chute sem pulo; mergulho espelhado com `raiz.scale.x = -1`.
+- `arte/gerar.py` (versão anterior, procedural) segue servindo o torcedor e as funções de bake. Coordenadas do jogo convertidas com `T(x, y, z)` (Blender é z para cima).
 - Estádio: um objeto só; a UV 2 (`luz`) é feita à mão (arquibancada desenrolada em faixas; cadeiras usam a luz do degrau). Bake DIFFUSE (direto + indireto, sem cor) → `estadio_luz`; sombra do chão inteiro → `campo_sombra`. No three.js os materiais viram `MeshBasicMaterial` com `lightMap` (canal 1).
 - O otimizador precisa de `--prune-attributes false`, senão apaga a UV do lightmap (nenhum material do glTF a referencia).
 - Jogador/goleiro: malha única (modificador Skin) com esqueleto cujos ossos têm os nomes das articulações do código. `Boneco` converte as poses para o referencial de repouso de cada osso (q = local · W⁻¹ · R · W).

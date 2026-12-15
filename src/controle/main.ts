@@ -859,7 +859,9 @@ function montarBalance(t: Extract<TelaControle, { nome: 'balance' }>) {
   let chutou = false;
   let raf = 0;
   const animar = () => {
-    const p = (agora() - inicio) / t.duracao; // 0 no apito, 1 no momento ideal
+    // Na paradinha o anel congela (a TV manda o novo momento ideal quando soltar)
+    const congelado = parado ? agora() - inicioPausa : 0;
+    const p = (agora() - inicio - congelado) / t.duracao; // 0 no apito, 1 no momento ideal
     const escala = Math.max(0.55, 2.3 - 1.3 * Math.min(1.4, p));
     anel.style.transform = `scale(${escala})`;
     anel.style.borderColor = Math.abs(agora() - t.idealCel) < 60 ? 'var(--bom)' : 'var(--cal)';
@@ -873,11 +875,13 @@ function montarBalance(t: Extract<TelaControle, { nome: 'balance' }>) {
   // Paradinha: segura o dedo → a corrida para (e o anel congela); solta → volta.
   const avisoParadinha = el.querySelector('.aviso-paradinha') as HTMLElement;
   let parado = false;
+  let inicioPausa = 0;
   let fezParadinha = false;
   const comecarParadinha = () => {
     if (!t.paradinha || chutou || fezParadinha || parado) return;
     if (agora() > t.idealCel - 350) return; // só antes do último passo
     parado = true;
+    inicioPausa = agora();
     fezParadinha = true;
     avisoParadinha.hidden = false;
     enviar({ t: 'paradinha', fase: 'inicio', instante: agora() });
@@ -898,6 +902,7 @@ function montarBalance(t: Extract<TelaControle, { nome: 'balance' }>) {
     st.aoBalanco = null;
     cancelAnimationFrame(raf);
     enviar({ t: 'chute', instante, forca, via, mascado, efeito });
+    ultimoChute = { instante, forca, mascado, efeito, idealCel: t.idealCel, agora: agora() };
     vibrar(mascado ? 20 : 70);
     nivel.style.left = `${(Math.min(1.2, forca) / 1.2) * 100}%`;
     const q = qualidadeDoTempo(instante - t.idealCel, mascado);
@@ -979,6 +984,9 @@ function montarBalance(t: Extract<TelaControle, { nome: 'balance' }>) {
     },
   };
 }
+
+/** Para testes: o último chute que este celular mandou. */
+let ultimoChute: unknown = null;
 
 function aoMovimentoSimulado(t: number, i: number) {
   grafico?.amostra(t, i, st.detector.limiar);
@@ -1129,6 +1137,7 @@ window.__marca = {
     topo: st.topo,
     mira: miraAtual,
     contato: contatoAtual,
+    ultimoChute,
   }),
   entrar: (nome: string) => {
     st.nome = nome;

@@ -11,7 +11,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "check": "tsc --noEmit && vitest run",
-    "arte": "\"C:/Program Files/Blender Foundation/Blender 5.2/blender.exe\" -b -P arte/gerar.py -- arte/saida && node arte/otimizar.mjs"
+    "arte": "node arte/gerar_tudo.mjs"
   },
   "dependencies": {
     "peerjs": "^1.5.5",

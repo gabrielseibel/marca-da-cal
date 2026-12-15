@@ -388,6 +388,7 @@ export class Cena {
   private telaoTex: THREE.CanvasTexture;
   private telaoTexto = '';
   private ceu: Sky;
+  private estadioRaiz: THREE.Object3D | null = null;
 
   constructor(
     readonly container: HTMLElement,
@@ -574,6 +575,7 @@ export class Cena {
       m.updateMatrix();
     });
     this.scene.add(r.estadio.scene);
+    this.estadioRaiz = r.estadio.scene;
   }
 
   private chao(r: Recursos) {
@@ -676,6 +678,14 @@ export class Cena {
       else if (m) m.needsUpdate = true;
     });
     this.redimensionar();
+  }
+
+  /** Esconde o que pesa (estádio e torcida) para os testes automáticos sem placa de vídeo. */
+  modoTeste() {
+    this.torcida.malha.visible = false;
+    this.estadioRaiz?.traverse((o) => (o.visible = false));
+    this.renderer.shadowMap.enabled = false;
+    this.bloom.enabled = false;
   }
 
   pintarTorcida(corA: string, corB: string) {

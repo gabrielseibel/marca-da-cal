@@ -64,8 +64,11 @@ export async function abrirTela(browser: Browser, ponte: Ponte) {
   await ponte.ligar(ctx);
   const tela = await ctx.newPage();
   const erros: string[] = [];
-  tela.on('pageerror', (e) => erros.push(e.message));
-  await tela.goto('?rede=local&qualidade=0');
+  tela.on('pageerror', (e) => {
+    erros.push(e.message);
+    console.log('ERRO NA TELA:', e.message, (e.stack ?? '').split(String.fromCharCode(10)).slice(0, 4).join(' | '));
+  });
+  await tela.goto('?rede=local&qualidade=0&teste=1');
   await tela.waitForFunction(() => !!(window as unknown as { __marca?: unknown }).__marca);
   return { ctx, tela, erros };
 }
@@ -99,7 +102,8 @@ export interface ApiControle {
   confirmarMira(): void;
   contato(cx: number, cy: number): void;
   confirmarContato(): void;
-  balancar(forca: number, desvioMs?: number): void;
+  balancar(forca: number, desvioMs?: number, efeito?: { cx: number; cy: number }): void;
+  paradinha(ms: number): void;
   simularBalanco(pico: number): void;
   deslizar(z: string): void;
   simularMergulho(h: number, v: number): void;
@@ -153,14 +157,20 @@ export interface OpcoesPiloto {
  * Pilota os controles: reage à tela de cada celular como um jogador faria,
  * até a tela do PC chegar em FIM (ou estourar o tempo).
  */
-export async function pilotar(tela: Page, controles: Page[], op: OpcoesPiloto = {}, limiteMs = 200_000) {
+export async function pilotar(tela: Page, controles: Page[], op: OpcoesPiloto = {}, limiteMs = 300_000) {
   const vistos = controles.map(() => '');
   const telasCapturadas = new Set<string>();
   const inicio = Date.now();
+  let ultimoLog = Date.now();
   let n = 0;
   while (Date.now() - inicio < limiteMs) {
     const est = await tela.evaluate(() => tel().estado());
     if (est.fase === 'FIM') return est;
+    if (Date.now() - ultimoLog > 15_000) {
+      ultimoLog = Date.now();
+      const c = est.cobranca as unknown as { indice: number; batedor: number; chute: unknown; mergulho: unknown; paradinha?: unknown } | null;
+      console.log(`[piloto] ${Math.round((Date.now() - inicio) / 1000)}s fase=${est.fase} placar=${JSON.stringify(est.placar)} cob=${c?.indice} bat=${c?.batedor} chute=${!!c?.chute} telas=${vistos.join(' / ')} pausado=${est.pausado}`);
+    }
     for (let i = 0; i < controles.length; i++) {
       const c = controles[i];
       const e = await c.evaluate(() => ({ tela: ctrl().tela(), cob: ctrl().estado().topo?.cobranca ?? 0 }));

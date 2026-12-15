@@ -32,6 +32,12 @@ test('versus com dois celulares: papéis alternam e o alvo do batedor nunca apar
     zonaGoleiro: (n) => (n % 2 ? 'alto-esq' : 'baixo-dir'),
     aoMudarTela: async (i, t) => {
       if (t === 'mira' || t === 'goleiro') papeis.push(`${i}:${t}`);
+      // Para a morte súbita não se arrastar no teste (o piloto do goleiro pula sempre no canto certo):
+      // depois de 10 cobranças o jogador 1 converte e o jogador 2 erra.
+      if (t === 'mira') {
+        const n = await tela.evaluate(() => (tel().estado() as unknown as { cobrancas: unknown[][] }).cobrancas.flat().length);
+        if (n >= 10) await tela.evaluate((r) => (window as unknown as { __marca: { forcarResultado(r: string): void } }).__marca.forcarResultado(r), i === 0 ? 'GOL' : 'FORA');
+      }
       if (t === 'mira') {
         // Com o alvo escolhido no celular, a tela do PC não pode mostrar nada dele.
         await new Promise((r) => setTimeout(r, 150));

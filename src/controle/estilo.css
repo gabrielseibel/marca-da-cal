@@ -622,3 +622,31 @@ label.rotulo {
 .tela-goleiro .dica {
   max-width: 360px;
 }
+
+/* ---------- paradinha e efeito no balanço ---------- */
+.tela-balance {
+  touch-action: none;
+}
+.dica-paradinha strong {
+  color: var(--destaque);
+}
+.aviso-paradinha {
+  position: absolute;
+  inset: auto 16px 24px;
+  padding: 18px;
+  border-radius: 20px;
+  background: var(--destaque);
+  color: #10241b;
+  font-size: 24px;
+  font-weight: 900;
+  text-align: center;
+  animation: pulsar 0.6s ease-in-out infinite alternate;
+}
+.aviso-paradinha[hidden] {
+  display: none;
+}
+@keyframes pulsar {
+  to {
+    transform: scale(1.04);
+  }
+}

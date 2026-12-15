@@ -11,7 +11,17 @@ export default defineConfig({
   reporter: [['list']],
   use: {
     baseURL: 'http://localhost:5190/marca-da-cal/',
-    launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] },
+    launchOptions: {
+      args: [
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        '--autoplay-policy=no-user-gesture-required',
+        // A tela e os celulares rodam em abas ao mesmo tempo: sem isso o Chrome segura os timers das abas de trás (1 por segundo)
+        '--disable-background-timer-throttling',
+        '--disable-renderer-backgrounding',
+        '--disable-backgrounding-occluded-windows',
+      ],
+    },
   },
   projects: [
     { name: 'chromium', use: { browserName: 'chromium' }, testIgnore: /desempenho/ },

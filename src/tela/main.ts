@@ -682,7 +682,10 @@ class Jogo {
     const anel = this.cena.anel;
     anel.visible = !!p && p.fase === 'CORRIDA' && !c!.chute && !this.pausado;
     if (anel.visible) {
-      const prog = (this.tJogo - c!.inicioCorrida!) / c!.duracaoCorrida;
+      // Durante a paradinha o anel congela (o tempo efetivo da corrida para)
+      const pd = c!.paradinha;
+      const parado = pd ? Math.min(this.tJogo, pd.fim ?? this.tJogo) - pd.inicio : 0;
+      const prog = (this.tJogo - Math.max(0, parado) - c!.inicioCorrida!) / c!.duracaoCorrida;
       const esc = Math.max(0.55, 2.3 - 1.3 * prog);
       this.cena.anelFecha.scale.setScalar(esc);
       (this.cena.anelFecha.material as THREE.MeshBasicMaterial).color.set(Math.abs(this.tJogo - c!.ideal!) < 60 ? '#2fd46f' : '#ffffff');
@@ -951,7 +954,7 @@ class Jogo {
           vencedor: p?.disputa.vencedor ?? null,
           treino: p ? { ...p.treino } : null,
           cobranca: c
-            ? { indice: c.indice, batedor: c.batedor, repeticoes: c.repeticoes, chute: c.chute, mergulho: c.mergulho, desfecho: c.desfecho, resolvido: c.resolvido, repetir: c.repetir }
+            ? { indice: c.indice, batedor: c.batedor, repeticoes: c.repeticoes, chute: c.chute, mergulho: c.mergulho, desfecho: c.desfecho, resolvido: c.resolvido, repetir: c.repetir, paradinha: c.paradinha, ideal: c.ideal }
             : null,
           ultimoResultado: j.ultimoResultado,
           vagas: j.sala?.vagas.map((v) => (v ? { nome: v.nome, cor: v.cor, conectado: v.conectado, latencia: v.relogio.latencia, offset: v.relogio.offset, teclado: v.teclado } : null)) ?? [],
@@ -1031,6 +1034,8 @@ declare global {
       // ?qualidade=0|1|2 fixa o nível gráfico (os testes automáticos usam 0)
       const q = new URLSearchParams(location.search).get('qualidade');
       if (q !== null) jogo.cena.setQualidade(Math.max(0, Math.min(2, Number(q))) as Qualidade);
+      // ?teste=1: testes automáticos com WebGL por software — sem estádio e sem torcida (só a lógica importa)
+      if (new URLSearchParams(location.search).get('teste') === '1') jogo.cena.modoTeste();
       window.__marca = jogo.api();
       tela.classList.add('sumir');
       setTimeout(() => tela.remove(), 600);
