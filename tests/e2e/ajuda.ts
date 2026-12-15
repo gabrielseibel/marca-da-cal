@@ -102,6 +102,7 @@ export interface ApiControle {
   balancar(forca: number, desvioMs?: number): void;
   simularBalanco(pico: number): void;
   deslizar(z: string): void;
+  simularMergulho(h: number, v: number): void;
   proxima(): void;
   menu(acao: string, valor?: string): void;
   congelar(): void;
@@ -193,7 +194,10 @@ export async function pilotar(tela: Page, controles: Page[], op: OpcoesPiloto = 
         case 'goleiro': {
           // Espera a corrida andar um pouco para pular dentro da janela (não se adiantar).
           const z = op.zonaGoleiro?.(Math.max(0, n - 1)) ?? 'baixo-esq';
-          await c.evaluate((z) => setTimeout(() => ctrl().deslizar(z), 800), z);
+          // Pula "jogando o celular": empurrão sintético que passa pelo detector de mergulho de verdade.
+          const vetor: Record<string, [number, number]> = { 'baixo-esq': [-14, 0], 'baixo-dir': [14, 0], 'alto-esq': [-11, 11], 'alto-dir': [11, 11], 'meio-alto': [0, 14], meio: [0, -14] };
+          const [hx, vy] = vetor[z] ?? [-14, 0];
+          await c.evaluate(([hx, vy]) => setTimeout(() => ctrl().simularMergulho(hx, vy), 800), [hx, vy]);
           break;
         }
         case 'resultado':

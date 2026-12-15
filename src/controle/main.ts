@@ -7,7 +7,8 @@ import { CORES_TIME, NOME_DIFICULDADE, corHex, type Dificuldade, type Modo, type
 import { ROTULO_EFEITO, classificarEfeito, qualidadeDoTempo } from '../jogo/chute';
 import { VERSAO_PROTOCOLO, ehDaTela, type AcaoMenu, type DaTela, type DoControle, type TelaControle, type Topo } from '../rede/protocolo';
 import { conectar, codigoValido, tipoRedeDaUrl, ERRO_CONEXAO, type Canal } from '../rede/transporte';
-import { DetectorBalanco, ouvirMovimento, pedirPermissao, temSensor, vibrar, type Balanco } from './sensores';
+import { DetectorBalanco, ouvirMovimento, pedirPermissao, temSensor, vibrar, ajusteSinal, anguloTela, type Balanco, type AmostraMovimento } from './sensores';
+import { Apontador, DetectorMergulho, Gravidade, apontadorParaGol, paraTela } from './movimento';
 import { NOME_ZONA, SETA_ZONA, forcaDoDeslize, zonaDoDeslize, DIST_MIN_DESLIZE } from './gestos';
 import { GraficoSensor } from './grafico';
 
@@ -39,7 +40,7 @@ const guardar = {
     }
   },
 };
-const K = { nome: 'mdc.nome', cor: 'mdc.cor', calib: 'mdc.calibracao', sessao: 'mdc.sessao', id: 'mdc.aparelho' };
+const K = { nome: 'mdc.nome', cor: 'mdc.cor', calib: 'mdc.calibracao', sinal: 'mdc.sinalAceleracao', sessao: 'mdc.sessao', id: 'mdc.aparelho' };
 
 /** Id por aba: duas abas no mesmo navegador são dois controles diferentes. Sobrevive a recarregar. */
 function idAparelho(): string {
@@ -82,6 +83,11 @@ const st = {
   limpar: null as null | (() => void),
   /** Callback ativo do sensor (balance/calibração). */
   aoBalanco: null as null | ((b: Balanco) => void),
+  /** Callback com a amostra completa do sensor (goleiro, mira por apontar, calibração). */
+  aoAmostra: null as null | ((a: AmostraMovimento) => void),
+  gravidade: new Gravidade(),
+  /** O jogador preferiu mirar arrastando na tela do celular. */
+  miraPorToque: false,
   reconectando: false,
   pingId: 0,
   pings: new Map<number, number>(),
@@ -90,6 +96,11 @@ const st = {
   /** Para testes: simula a rede caída (não manda nem recebe nada). */
   congelado: false,
 };
+
+{
+  const sinal = guardar.ler<boolean | null>(localStorage, K.sinal, null);
+  if (sinal !== null) ajusteSinal.inverter = sinal;
+}
 
 const grafico = debug ? new GraficoSensor(document.getElementById('grafico') as HTMLCanvasElement) : null;
 
@@ -108,6 +119,7 @@ function trocarTela(chave: string, nome: string, montar: () => { el: HTMLElement
   st.limpar?.();
   st.limpar = null;
   st.aoBalanco = null;
+  st.aoAmostra = null;
   st.chave = chave;
   st.nomeTela = nome;
   const { el, limpar } = montar();
@@ -324,15 +336,17 @@ async function ativar() {
   render();
 }
 
-function aoMovimento(t: number, i: number) {
-  grafico?.amostra(t, i, st.detector.limiar);
+function aoMovimento(a: AmostraMovimento) {
+  grafico?.amostra(a.t, a.intensidade, st.detector.limiar);
+  if (a.comGravidade) st.gravidade.filtrar(a.comGravidade.x, a.comGravidade.y, a.comGravidade.z);
   if (st.aoBalanco) {
-    const b = st.detector.alimentar(t, i);
+    const b = st.detector.alimentar(a.t, a.intensidade);
     if (b) {
       grafico?.pico(b.instante, b.pico);
       st.aoBalanco(b);
     }
   }
+  st.aoAmostra?.(a);
 }
 
 // ------------------------------------------------------------------ render
@@ -420,7 +434,7 @@ function renderLocal(l: TelaLocal) {
 
 function montarCalibracao() {
   const el = h(`<section class="tela">
-    <div class="marca">Calibração</div>
+    <div class="marca">Calibração · 1 de 2</div>
     <h1>Faça 2 balanços de teste</h1>
     <p>Um movimento curto e firme de pulso, como se fosse chutar.</p>
     <div class="titulo-resultado" id="contagem">0 / 2</div>
@@ -431,22 +445,60 @@ function montarCalibracao() {
   // Na calibração o limiar é baixo e fixo: queremos medir o balanço típico desta pessoa.
   const anterior = st.detector;
   st.detector = new DetectorBalanco(15 / CONFIG.sensor.limiarFracao);
-  const concluir = (pico?: number) => {
+  const terminar = () => {
+    st.aoAmostra = null;
+    st.local = null;
+    render();
+  };
+  /** Passo 2: ensina o pulo do goleiro e confere o sinal da aceleração (alguns aparelhos mandam invertido). */
+  const passoGoleiro = () => {
+    el.querySelector('.marca')!.textContent = 'Calibração · 2 de 2';
+    el.querySelector('h1')!.textContent = 'Agora o goleiro: jogue o celular para a ESQUERDA';
+    el.querySelector('p')!.textContent = 'Um empurrão rápido para o lado, segurando firme. É assim que você vai pular.';
+    cont.textContent = '←';
+    let det = new DetectorMergulho();
+    st.aoAmostra = (a) => {
+      const p = paraTela(a.lin.x, a.lin.y, anguloTela());
+      const m = det.alimentar(a.t, p.x, p.y, a.giro.alpha);
+      if (!m) return;
+      if (m.zona.endsWith('-esq')) {
+        guardar.gravar(localStorage, K.sinal, ajusteSinal.inverter);
+      } else if (m.zona.endsWith('-dir')) {
+        ajusteSinal.inverter = !ajusteSinal.inverter; // veio ao contrário: corrige de vez
+        guardar.gravar(localStorage, K.sinal, ajusteSinal.inverter);
+      } else {
+        cont.textContent = 'Mais para o lado! ←';
+        det = new DetectorMergulho();
+        return;
+      }
+      vibrar([40, 30, 40]);
+      cont.textContent = 'Pronto! ✓';
+      st.aoAmostra = null;
+      setTimeout(terminar, 700);
+    };
+  };
+  const concluirBalanco = (pico?: number) => {
     if (pico) {
       guardar.gravar(localStorage, K.calib, pico);
       st.calibrado = true;
       st.detector = new DetectorBalanco(pico);
     } else st.detector = anterior;
-    st.local = null;
-    render();
+    st.aoBalanco = null;
+    passoGoleiro();
   };
   st.aoBalanco = (b) => {
     picos.push(b.pico);
     vibrar(40);
     cont.textContent = `${picos.length} / 2`;
-    if (picos.length >= 2) setTimeout(() => concluir((picos[0] + picos[1]) / 2), 350);
+    if (picos.length >= 2) {
+      st.aoBalanco = null;
+      setTimeout(() => concluirBalanco((picos[0] + picos[1]) / 2), 350);
+    }
   };
-  el.querySelector('#pular')!.addEventListener('click', () => concluir());
+  el.querySelector('#pular')!.addEventListener('click', () => {
+    if (st.aoBalanco) concluirBalanco();
+    else terminar();
+  });
   return { el };
 }
 
@@ -461,9 +513,9 @@ function renderPc(t: TelaControle) {
     case 'menu':
       return trocarTela('menu|' + JSON.stringify(t), 'menu', () => montarMenu(t));
     case 'mira':
-      return trocarTela('mira' + chaveCobranca(), 'mira', () => montarMira(t.mostrarAlvos));
+      return trocarTela('mira' + chaveCobranca(), 'mira', () => montarMira(t));
     case 'contato':
-      return trocarTela('contato' + chaveCobranca(), 'contato', montarContato);
+      return trocarTela('contato' + chaveCobranca(), 'contato', () => montarContato(t));
     case 'balance':
       return trocarTela('balance|' + t.idealCel, 'balance', () => montarBalance(t));
     case 'goleiro':
@@ -507,7 +559,12 @@ function montarMenu(t: Extract<TelaControle, { nome: 'menu' }>) {
     ).join('')}</div></div>
     ${t.aviso ? `<div class="aviso-caixa">${esc(t.aviso)}</div>` : ''}
     ${t.dono ? `<button class="botao" id="comecar" ${t.podeComecar ? '' : 'disabled'}>Começar</button>` : '<p>O jogador 1 escolhe o modo.</p>'}
+    ${st.usarSensor ? '<button class="link-pequeno" id="calibrar">Calibrar o movimento de novo</button>' : ''}
   </section>`);
+  el.querySelector('#calibrar')?.addEventListener('click', () => {
+    st.local = 'calibracao';
+    render();
+  });
   el.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest('[data-acao]') as HTMLElement | null;
     if (b) {
@@ -529,9 +586,31 @@ const miraParaMetros = (fx: number, fy: number) => ({
 let miraAtual: { x: number; y: number } | null = null;
 let contatoAtual: { cx: number; cy: number } | null = null;
 
-function montarMira(mostrarAlvos: boolean) {
+/**
+ * Liga o apontador ao sensor: a cada amostra integra o giro e chama `mover`.
+ * Devolve uma função para desligar.
+ */
+function ligarApontador(ap: Apontador, mover: () => void) {
+  let ultimo = 0;
+  st.aoAmostra = (a) => {
+    const dt = ultimo ? Math.min(0.05, (a.t - ultimo) / 1000) : 0;
+    ultimo = a.t;
+    if (dt > 0) ap.atualizar(dt, a.giro, st.gravidade.unitario);
+    mover();
+  };
+  return () => {
+    st.aoAmostra = null;
+  };
+}
+
+/** Área grande de toque para confirmar sem olhar o celular. */
+const htmlToqueGrande = (texto: string, sub: string) =>
+  `<button class="area-toque" id="confirmar-toque"><span class="olho" aria-hidden="true">📺</span><strong>${texto}</strong><span>${sub}</span></button>`;
+
+function montarMira(t: Extract<TelaControle, { nome: 'mira' }>) {
   miraAtual = null;
-  const alvos = mostrarAlvos
+  const apontar = t.apontar && st.usarSensor && !st.miraPorToque;
+  const alvos = t.mostrarAlvos
     ? CONFIG.treino.alvos
         .map((a) => {
           const w = ((a.raio * 2) / CONFIG.campo.larguraGol) * 100;
@@ -540,52 +619,153 @@ function montarMira(mostrarAlvos: boolean) {
         })
         .join('')
     : '';
-  const el = h(`<section class="tela">
-    <h1>Escolha o canto</h1>
-    <p>Arraste o alvo dentro do gol.</p>
-    <div class="mini-campo"><div class="mini-gol">${alvos}<div class="linha"></div></div></div>
-    <button class="botao" id="confirmar" disabled>Confirmar</button>
-  </section>`);
-  const gol = el.querySelector('.mini-gol') as HTMLElement;
-  const alvo = h(`<div class="alvo" hidden></div>`);
-  gol.appendChild(alvo);
-  const btn = el.querySelector('#confirmar') as HTMLButtonElement;
+  const el = apontar
+    ? h(`<section class="tela tela-apontar">
+        <div class="olhe-tv">📺 Olhe a TV</div>
+        <h1>Mire na TV</h1>
+        <p>Aponte o celular para a tela e mexa como um controle remoto. O alvo amarelo segue você.</p>
+        ${htmlToqueGrande('Toque para confirmar', 'em qualquer lugar deste quadro')}
+        <button class="link-pequeno" id="usar-tela">Prefiro arrastar na tela do celular</button>
+      </section>`)
+    : h(`<section class="tela">
+        <h1>Escolha o canto</h1>
+        <p>Arraste o alvo dentro do gol.</p>
+        <div class="mini-campo"><div class="mini-gol">${alvos}<div class="linha"></div></div></div>
+        <button class="botao" id="confirmar" disabled>Confirmar</button>
+        ${t.apontar && st.usarSensor ? '<button class="link-pequeno" id="usar-apontar">Mirar apontando para a TV</button>' : ''}
+      </section>`);
   let ultimoEnvio = 0;
-  const posicionar = (x: number, y: number, mandar = true) => {
+  let confirmado = false;
+  const mandarAoVivo = (x: number, y: number) => {
     miraAtual = { x, y };
-    alvo.hidden = false;
-    alvo.style.left = `${((x + MEIA) / CONFIG.campo.larguraGol) * 100}%`;
-    alvo.style.top = `${(1 - y / ALT) * 100}%`;
-    btn.disabled = false;
-    if (mandar && agora() - ultimoEnvio > 1000 / CONFIG.rede.miraHz) {
+    if (agora() - ultimoEnvio > 1000 / CONFIG.rede.miraHz) {
       ultimoEnvio = agora();
       enviar({ t: 'mira', x, y, confirmar: false });
     }
   };
-  const mover = (e: PointerEvent) => {
-    const r = gol.getBoundingClientRect();
-    const m = miraParaMetros((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-    posicionar(m.x, m.y);
-  };
-  const campo = el.querySelector('.mini-campo') as HTMLElement;
-  campo.addEventListener('pointerdown', (e) => {
-    campo.setPointerCapture(e.pointerId);
-    mover(e);
-  });
-  campo.addEventListener('pointermove', (e) => e.buttons && mover(e));
-  btn.addEventListener('click', () => {
-    if (!miraAtual) return;
+  const confirmar = () => {
+    if (!miraAtual || confirmado) return;
+    confirmado = true;
     enviar({ t: 'mira', ...miraAtual, confirmar: true });
-    btn.disabled = true;
-    btn.textContent = 'Mira escolhida ✓';
-  });
-  ganchos.mirar = (x, y) => posicionar(x, y);
-  ganchos.confirmarMira = () => btn.click();
-  return { el };
+    vibrar(40);
+  };
+  let limpar: (() => void) | undefined;
+  if (apontar) {
+    const ap = new Apontador(CONFIG.sensor.grausMiraX, CONFIG.sensor.grausMiraY);
+    ap.centralizar(0, 0.1);
+    const mover = () => {
+      if (confirmado) return;
+      const p = apontadorParaGol(ap.x, ap.y);
+      mandarAoVivo(p.x, p.y);
+    };
+    mover();
+    limpar = ligarApontador(ap, mover);
+    el.querySelector('#confirmar-toque')!.addEventListener('click', () => {
+      confirmar();
+      (el.querySelector('#confirmar-toque strong') as HTMLElement).textContent = 'Mira escolhida ✓';
+    });
+    el.querySelector('#usar-tela')!.addEventListener('click', () => {
+      st.miraPorToque = true;
+      st.chave = '';
+      render();
+    });
+    ganchos.mirar = (x, y) => {
+      ap.centralizar(x / (MEIA - 0.12), ((y - 0.12) / (ALT - 0.24)) * 2 - 1);
+      mover();
+    };
+    ganchos.confirmarMira = () => confirmar();
+  } else {
+    const gol = el.querySelector('.mini-gol') as HTMLElement;
+    const alvo = h(`<div class="alvo" hidden></div>`);
+    gol.appendChild(alvo);
+    const btn = el.querySelector('#confirmar') as HTMLButtonElement;
+    const posicionar = (x: number, y: number) => {
+      alvo.hidden = false;
+      alvo.style.left = `${((x + MEIA) / CONFIG.campo.larguraGol) * 100}%`;
+      alvo.style.top = `${(1 - y / ALT) * 100}%`;
+      btn.disabled = false;
+      mandarAoVivo(x, y);
+    };
+    const mover = (e: PointerEvent) => {
+      const r = gol.getBoundingClientRect();
+      const m = miraParaMetros((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+      posicionar(m.x, m.y);
+    };
+    const campo = el.querySelector('.mini-campo') as HTMLElement;
+    campo.addEventListener('pointerdown', (e) => {
+      campo.setPointerCapture(e.pointerId);
+      mover(e);
+    });
+    campo.addEventListener('pointermove', (e) => e.buttons && mover(e));
+    btn.addEventListener('click', () => {
+      confirmar();
+      btn.disabled = true;
+      btn.textContent = 'Mira escolhida ✓';
+    });
+    el.querySelector('#usar-apontar')?.addEventListener('click', () => {
+      st.miraPorToque = false;
+      st.chave = '';
+      render();
+    });
+    ganchos.mirar = (x, y) => posicionar(x, y);
+    ganchos.confirmarMira = () => confirmar();
+  }
+  return { el, limpar };
 }
 
-function montarContato() {
+function previaEfeito(cx: number, cy: number) {
+  const ef = classificarEfeito({ cx, cy }, 0.7);
+  const cav = classificarEfeito({ cx, cy }, 0.3) === 'cavadinha';
+  const seta = ef === 'curva' ? (cx > 0 ? '↶' : '↷') : ef === 'rasteira' ? '↘' : ef === 'alta' ? '↗' : '→';
+  return `<span class="seta">${seta}</span> ${ROTULO_EFEITO[ef]}${cav ? ' <small>(fraco = cavadinha)</small>' : ''}`;
+}
+
+function montarContato(t: Extract<TelaControle, { nome: 'contato' }>) {
   contatoAtual = null;
+  const apontar = t.apontar && st.usarSensor && !st.miraPorToque;
+  let ultimoEnvio = 0;
+  let confirmado = false;
+  const mandarAoVivo = (cx: number, cy: number) => {
+    contatoAtual = { cx, cy };
+    if (agora() - ultimoEnvio > 1000 / CONFIG.rede.miraHz) {
+      ultimoEnvio = agora();
+      enviar({ t: 'contato', cx, cy, confirmar: false });
+    }
+  };
+  const confirmar = () => {
+    if (!contatoAtual || confirmado) return;
+    confirmado = true;
+    enviar({ t: 'contato', ...contatoAtual, confirmar: true });
+    vibrar(40);
+  };
+  if (apontar) {
+    const el = h(`<section class="tela tela-apontar">
+      <div class="olhe-tv">📺 Olhe a TV</div>
+      <h1>Escolha o efeito na TV</h1>
+      <p>Aponte para o ponto da bola que aparece na tela. Centro = reta, embaixo = sobe, lado = curva.</p>
+      <div class="previa" aria-live="polite">&nbsp;</div>
+      ${htmlToqueGrande('Toque para confirmar', 'depois balance no tempo certo')}
+    </section>`);
+    const previa = el.querySelector('.previa') as HTMLElement;
+    const ap = new Apontador(CONFIG.sensor.grausContato, CONFIG.sensor.grausContato, 'circulo');
+    const mover = () => {
+      if (confirmado) return;
+      mandarAoVivo(ap.x, ap.y);
+      previa.innerHTML = previaEfeito(ap.x, ap.y);
+    };
+    mover();
+    const limpar = ligarApontador(ap, mover);
+    el.querySelector('#confirmar-toque')!.addEventListener('click', () => {
+      confirmar();
+      (el.querySelector('#confirmar-toque strong') as HTMLElement).textContent = 'Olhe o apito!';
+    });
+    ganchos.contato = (cx, cy) => {
+      ap.centralizar(cx, cy);
+      mover();
+    };
+    ganchos.confirmarContato = () => confirmar();
+    return { el, limpar };
+  }
   const el = h(`<section class="tela">
     <h1>Toque na bola</h1>
     <p>Onde o pé vai pegar?</p>
@@ -604,36 +784,34 @@ function montarContato() {
       cx /= d;
       cy /= d;
     }
-    contatoAtual = { cx, cy };
     ponto.hidden = false;
     ponto.style.left = `${50 + cx * 42}%`;
     ponto.style.top = `${50 - cy * 42}%`;
-    const ef = classificarEfeito(contatoAtual, 0.7);
-    const embaixo = classificarEfeito(contatoAtual, 0.3) === 'cavadinha';
-    const seta = ef === 'curva' ? (cx > 0 ? '↶' : '↷') : ef === 'rasteira' ? '↘' : ef === 'alta' ? '↗' : '→';
-    previa.innerHTML = `<span class="seta">${seta}</span> ${ROTULO_EFEITO[ef]}${embaixo ? ' <small>(fraco = cavadinha)</small>' : ''}`;
+    previa.innerHTML = previaEfeito(cx, cy);
     btn.disabled = false;
+    mandarAoVivo(cx, cy);
   };
   bola.addEventListener('pointerdown', (e) => {
     const r = bola.getBoundingClientRect();
     marcar(((e.clientX - r.left) / r.width - 0.5) / 0.42, -((e.clientY - r.top) / r.height - 0.5) / 0.42);
   });
   btn.addEventListener('click', () => {
-    if (!contatoAtual) return;
-    enviar({ t: 'contato', ...contatoAtual });
+    confirmar();
     btn.disabled = true;
     btn.textContent = 'Olhe o apito!';
   });
   ganchos.contato = (cx, cy) => marcar(cx, cy);
-  ganchos.confirmarContato = () => btn.click();
+  ganchos.confirmarContato = () => confirmar();
   return { el };
 }
 
 function montarBalance(t: Extract<TelaControle, { nome: 'balance' }>) {
   const toque = !st.usarSensor;
   const el = h(`<section class="tela">
-    <h1>${toque ? 'Deslize para cima para chutar!' : 'Balance no tempo certo!'}</h1>
-    <div class="anel-area"><div class="anel-alvo"></div><div class="anel-fecha"></div><div class="anel-bola"></div></div>
+    <div class="olhe-tv">📺 Olhe a TV</div>
+    <h1>${toque ? 'Deslize para cima para chutar!' : 'Balance quando o anel fechar!'}</h1>
+    <p class="dica">${toque ? 'O anel da TV fecha no momento certo.' : 'Os passos do batedor e a vibração marcam o tempo.'}</p>
+    <div class="anel-area pequena"><div class="anel-alvo"></div><div class="anel-fecha"></div><div class="anel-bola"></div></div>
     <div class="medidor"><div class="nivel"></div></div>
     <div class="legenda-medidor"><span>fraco</span><span>ideal</span><span>forte demais</span></div>
     <div class="retorno" aria-live="polite">&nbsp;</div>
@@ -653,6 +831,9 @@ function montarBalance(t: Extract<TelaControle, { nome: 'balance' }>) {
     if (!chutou) raf = requestAnimationFrame(animar);
   };
   raf = requestAnimationFrame(animar);
+  // Metrônomo na mão: apito e dois toques antes do momento certo (no iPhone não vibra; valem os passos na TV).
+  vibrar(40);
+  const toques = [-700, -350].map((d) => setTimeout(() => !chutou && vibrar(22), Math.max(0, t.idealCel + d - agora())));
 
   const chutar = (instante: number, forca: number, via: 'sensor' | 'toque', mascado = false) => {
     if (chutou) return;
@@ -709,6 +890,7 @@ function montarBalance(t: Extract<TelaControle, { nome: 'balance' }>) {
     limpar: () => {
       cancelAnimationFrame(raf);
       clearTimeout(mascar);
+      toques.forEach(clearTimeout);
     },
   };
 }
@@ -722,21 +904,47 @@ function aoMovimentoSimulado(t: number, i: number) {
 }
 
 function montarGoleiro() {
+  const porMovimento = st.usarSensor;
   const el = h(`<section class="tela tela-goleiro">
-    <h1>Deslize para pular!</h1>
+    <div class="olhe-tv">📺 Olhe a TV</div>
+    <h1>${porMovimento ? 'Jogue o celular para pular!' : 'Deslize para pular!'}</h1>
     <div class="setas"><span>↖</span><span>↑</span><span>↗</span><span>←</span><span>•</span><span>→</span></div>
-    <p class="dica">Toque rápido: fica firme no meio</p>
+    <p class="dica">${
+      porMovimento
+        ? 'Para o lado = mergulho baixo · diagonal para cima = alto · para cima = pulo no meio · toque na tela = fica firme'
+        : 'Toque rápido: fica firme no meio'
+    }</p>
   </section>`);
   let pulou = false;
   let x0 = 0,
     y0 = 0,
     ativo = false;
-  const pular = (z: Zona) => {
+  vibrar([60, 40, 60]); // aviso: o batedor começou a correr
+  const pular = (z: Zona, instante = agora()) => {
     if (pulou) return;
     pulou = true;
-    enviar({ t: 'mergulho', zona: z, instante: agora() });
+    st.aoAmostra = null;
+    enviar({ t: 'mergulho', zona: z, instante });
     vibrar(50);
     el.replaceChildren(h(`<div class="pulou">${SETA_ZONA[z]}</div>`), h(`<h2>${NOME_ZONA[z]}</h2>`));
+  };
+  const det = new DetectorMergulho();
+  if (porMovimento) {
+    const armadoEm = agora() + CONFIG.sensor.armarMergulhoMs;
+    st.aoAmostra = (a) => {
+      if (a.t < armadoEm) return;
+      const p = paraTela(a.lin.x, a.lin.y, anguloTela());
+      const m = det.alimentar(a.t, p.x, p.y, a.giro.alpha);
+      if (m) pular(m.zona, m.instante);
+    };
+  }
+  ganchos.simularMergulho = (hx, vy) => {
+    // Empurrão sintético pelo detector de verdade (h = direita, v = cima, em m/s²).
+    const t0 = agora() - 160;
+    for (let k = 0; k <= 10; k++) {
+      const m = det.alimentar(t0 + k * 16, hx, vy, 0);
+      if (m) return pular(m.zona, m.instante);
+    }
   };
   el.addEventListener('pointerdown', (e) => {
     x0 = e.clientX;
@@ -759,7 +967,12 @@ function montarGoleiro() {
     pular(zonaDoDeslize(e.clientX - x0, e.clientY - y0));
   });
   ganchos.deslizar = (z) => pular(z);
-  return { el };
+  return {
+    el,
+    limpar: () => {
+      st.aoAmostra = null;
+    },
+  };
 }
 
 function montarResultado(t: Extract<TelaControle, { nome: 'resultado' }>) {
@@ -806,6 +1019,7 @@ const ganchos = {
   balancar: (_forca: number, _desvioMs?: number) => {},
   simularBalanco: (_pico: number) => {},
   deslizar: (_z: Zona) => {},
+  simularMergulho: (_h: number, _v: number) => {},
 };
 
 declare global {
@@ -844,6 +1058,8 @@ window.__marca = {
   balancar: (forca: number, desvioMs = 0) => ganchos.balancar(forca, desvioMs),
   simularBalanco: (pico: number) => ganchos.simularBalanco(pico),
   deslizar: (z: Zona) => ganchos.deslizar(z),
+  /** Empurrão sintético do celular (h = direita, v = cima, m/s²) passando pelo detector de mergulho. */
+  simularMergulho: (hx: number, vy: number) => ganchos.simularMergulho(hx, vy),
   proxima: () => enviar({ t: 'proxima' }),
   menu: (acao: AcaoMenu, valor?: string) => enviar({ t: 'menu', acao, valor }),
   congelar: () => (st.congelado = true),

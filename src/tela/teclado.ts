@@ -76,7 +76,6 @@ export class ControleTeclado {
   definirPapel(p: PapelTeclado) {
     if (p === this.papel) return;
     this.papel = p;
-    this.hud.bolaToque.hidden = p !== 'contato';
     this.hud.forcaEl.hidden = p !== 'balance';
     this.cena.renderer.domElement.style.cursor = p === 'mira' ? 'crosshair' : '';
     if (p === 'balance') {

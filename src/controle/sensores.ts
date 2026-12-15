@@ -105,29 +105,59 @@ export async function pedirPermissao(): Promise<boolean> {
   }
 }
 
-/** Escuta o DeviceMotion e entrega (t, intensidade). Devolve uma função para parar. */
-export function ouvirMovimento(cb: (t: number, i: number) => void): () => void {
+export interface AmostraMovimento {
+  t: number;
+  /** Intensidade para o detector de balanço. */
+  intensidade: number;
+  /** Aceleração sem a gravidade, no referencial do aparelho (m/s²). */
+  lin: { x: number; y: number; z: number };
+  /** Aceleração com a gravidade (para saber onde é "cima"), se o aparelho mandar. */
+  comGravidade: { x: number; y: number; z: number } | null;
+  /** Velocidade angular em graus/s. */
+  giro: { alpha: number; beta: number; gamma: number };
+}
+
+/**
+ * Sinal da aceleração. A especificação diz que parado e deitado o z vale +9,8; o Safari do iPhone
+ * costuma mandar o contrário. Começa pelo palpite do aparelho e a calibração do goleiro confirma.
+ */
+export const ajusteSinal = { inverter: /iPhone|iPad|iPod/.test(navigator.userAgent) };
+
+/** Escuta o DeviceMotion e entrega amostras completas. Devolve uma função para parar. */
+export function ouvirMovimento(cb: (a: AmostraMovimento) => void): () => void {
   const hp = new PassaAlta();
   const h = (ev: DeviceMotionEvent) => {
     const t = performance.now();
-    let ax = 0,
-      ay = 0,
-      az = 0;
+    const k = ajusteSinal.inverter ? -1 : 1;
+    let lin: { x: number; y: number; z: number };
     const a = ev.acceleration;
-    if (a && a.x !== null && a.y !== null && a.z !== null) {
-      ax = a.x;
-      ay = a.y;
-      az = a.z;
-    } else {
-      const g = ev.accelerationIncludingGravity;
-      if (!g || g.x === null || g.y === null || g.z === null) return;
-      ({ x: ax, y: ay, z: az } = hp.filtrar(g.x, g.y, g.z));
-    }
+    const g = ev.accelerationIncludingGravity;
+    const temG = !!g && g.x !== null && g.y !== null && g.z !== null;
+    if (a && a.x !== null && a.y !== null && a.z !== null) lin = { x: a.x * k, y: a.y * k, z: a.z * k };
+    else if (temG) {
+      const f = hp.filtrar(g!.x!, g!.y!, g!.z!);
+      lin = { x: f.x * k, y: f.y * k, z: f.z * k };
+    } else return;
     const r = ev.rotationRate;
-    cb(t, intensidade(ax, ay, az, r?.alpha ?? 0, r?.beta ?? 0, r?.gamma ?? 0));
+    const giro = { alpha: r?.alpha ?? 0, beta: r?.beta ?? 0, gamma: r?.gamma ?? 0 };
+    cb({
+      t,
+      intensidade: intensidade(lin.x, lin.y, lin.z, giro.alpha, giro.beta, giro.gamma),
+      lin,
+      comGravidade: temG ? { x: g!.x! * k, y: g!.y! * k, z: g!.z! * k } : null,
+      giro,
+    });
   };
   window.addEventListener('devicemotion', h);
   return () => window.removeEventListener('devicemotion', h);
+}
+
+/** Ângulo da tela (0 em pé; 90/270 deitada). */
+export function anguloTela(): number {
+  const o = screen.orientation?.angle;
+  if (typeof o === 'number') return o;
+  const w = (window as unknown as { orientation?: number }).orientation;
+  return typeof w === 'number' ? w : 0;
 }
 
 /** Confere se o aparelho manda dados de movimento de verdade (PC de mesa costuma não mandar). */

@@ -4,7 +4,7 @@
 
 import type { Dificuldade, Modo, ResultadoCobranca, Zona } from '../jogo/tipos';
 
-export const VERSAO_PROTOCOLO = 1;
+export const VERSAO_PROTOCOLO = 2;
 
 /** Cabeçalho do controle: cor do time e placar resumido. */
 export interface Topo {
@@ -33,8 +33,9 @@ export type TelaControle =
       podeComecar: boolean;
       aviso: string;
     }
-  | { nome: 'mira'; mostrarAlvos: boolean }
-  | { nome: 'contato' }
+  /** apontar = a mira aparece na TV e o celular pode mirar apontando (fora do versus). */
+  | { nome: 'mira'; mostrarAlvos: boolean; apontar: boolean }
+  | { nome: 'contato'; apontar: boolean }
   /** `idealCel` está no relógio do celular. */
   | { nome: 'balance'; idealCel: number; duracao: number; janela: number; mascadoApos: number }
   | { nome: 'goleiro' }
@@ -58,7 +59,8 @@ export type AcaoMenu = 'modo' | 'dificuldade' | 'cor' | 'comecar' | 'revanche' |
 export type DoControle =
   | { t: 'entrar'; v: number; nome: string; idAparelho: string; vaga?: number; cor?: string }
   | { t: 'mira'; x: number; y: number; confirmar: boolean }
-  | { t: 'contato'; cx: number; cy: number }
+  /** confirmar = false: posição ao vivo do ponto na bola (mostrada na TV). */
+  | { t: 'contato'; cx: number; cy: number; confirmar?: boolean }
   /** `instante` no relógio do celular; a tela converte. */
   | { t: 'chute'; instante: number; forca: number; mascado?: boolean; via: 'sensor' | 'toque' }
   | { t: 'mergulho'; zona: Zona; instante: number }

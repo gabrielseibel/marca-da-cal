@@ -105,6 +105,15 @@ export const CONFIG = {
     forcaDoBalancoCalibrado: 0.75, // um balanço igual ao da calibração vale força 0,75
     pesoRotacao: 1 / 45, // graus/s → unidades de intensidade
     forcaMax: 1.2,
+    // Goleiro por movimento: jogar o celular para o lado
+    limiarMergulho: 7, // m/s² de aceleração no plano da tela para começar a contar como mergulho
+    janelaDirecaoMs: 90, // média do empurrão inicial que define a direção
+    pesoGiroMergulho: 1 / 35, // girar o celular como volante também indica o lado (graus/s → m/s²)
+    armarMergulhoMs: 150, // ignora movimento logo que a tela do goleiro aparece
+    // Mira por apontar (cursor na TV): graus de giro para atravessar o gol inteiro
+    grausMiraX: 34,
+    grausMiraY: 20,
+    grausContato: 26,
   },
 
   rede: {

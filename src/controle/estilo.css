@@ -561,3 +561,64 @@ label.rotulo {
     max-width: 60vw;
   }
 }
+
+/* ---------- jogar olhando a TV ---------- */
+.olhe-tv {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #10241b;
+  background: var(--destaque);
+  border-radius: 999px;
+  padding: 6px 14px;
+}
+.area-toque {
+  appearance: none;
+  flex: 1;
+  width: 100%;
+  max-width: 460px;
+  min-height: 200px;
+  border: 4px dashed rgba(255, 210, 63, 0.6);
+  border-radius: 28px;
+  background: rgba(255, 210, 63, 0.08);
+  color: var(--cal);
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  touch-action: manipulation;
+}
+.area-toque:active {
+  background: rgba(255, 210, 63, 0.22);
+}
+.area-toque .olho {
+  font-size: 44px;
+}
+.area-toque strong {
+  font-size: 26px;
+  font-weight: 900;
+}
+.area-toque span:last-child {
+  font-size: 15px;
+  color: var(--cal-2);
+}
+.link-pequeno {
+  appearance: none;
+  background: none;
+  border: 0;
+  color: var(--cal-2);
+  font: inherit;
+  font-size: 15px;
+  text-decoration: underline;
+  padding: 8px;
+  min-height: 44px;
+}
+.anel-area.pequena {
+  width: min(44vw, 26dvh, 200px);
+}
+.tela-goleiro .dica {
+  max-width: 360px;
+}

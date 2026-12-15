@@ -6,7 +6,7 @@ import QRCode from 'qrcode';
 import { CONFIG } from '../jogo/config';
 import { Partida, type Cobranca, type EventoPartida, type Fase, type JogadorPartida } from '../jogo/partida';
 import { CORES_TIME, NOME_DIFICULDADE, corHex, ehGol, type Dificuldade, type Modo, type PontoGol, type ResultadoCobranca, type Zona } from '../jogo/tipos';
-import { qualidadeDoTempo } from '../jogo/chute';
+import { qualidadeDoTempo, classificarEfeito, ROTULO_EFEITO } from '../jogo/chute';
 import type { Lado } from '../jogo/regras';
 import type { DaTela, DoControle, TelaControle, Topo } from '../rede/protocolo';
 import { tipoRedeDaUrl } from '../rede/transporte';
@@ -76,6 +76,7 @@ class Jogo {
   private idealCel = new Map<string, number>();
   private semente: number | null = null;
   private miraAoVivo: PontoGol | null = null;
+  private contatoAoVivo: { cx: number; cy: number } | null = null;
   /** Para o teste: o alvo do batedor apareceu na tela durante um versus? */
   alvoApareceuNoVersus = false;
   private ultimoTick = 0;
@@ -230,7 +231,9 @@ class Jogo {
         } else this.miraAoVivo = { x: m.x, y: m.y };
         return;
       case 'contato':
-        if (batedor) p.definirContato({ cx: m.cx, cy: m.cy }, this.tJogo);
+        if (!batedor) return;
+        if (m.confirmar === false) this.contatoAoVivo = { cx: m.cx, cy: m.cy };
+        else p.definirContato({ cx: m.cx, cy: m.cy }, this.tJogo);
         return;
       case 'chute':
         if (!batedor) return;
@@ -419,9 +422,9 @@ class Jogo {
       case 'PREPARANDO':
         return { nome: 'aguardando', texto: bato ? 'Você bate!' : 'Você defende!', subtexto: bato ? 'Prepare a pontaria.' : 'Observe o batedor na tela.' };
       case 'MIRA':
-        return bato ? { nome: 'mira', mostrarAlvos: p.modo === 'treino' } : { nome: 'aguardando', texto: 'Prepare-se para defender', subtexto: 'Observe o batedor na tela.' };
+        return bato ? { nome: 'mira', mostrarAlvos: p.modo === 'treino', apontar: p.modo !== 'versus' } : { nome: 'aguardando', texto: 'Prepare-se para defender', subtexto: 'Observe o batedor na tela.' };
       case 'CONTATO':
-        return bato ? { nome: 'contato' } : { nome: 'aguardando', texto: 'Prepare-se para defender', subtexto: 'Quando ele correr, deslize!' };
+        return bato ? { nome: 'contato', apontar: p.modo !== 'versus' } : { nome: 'aguardando', texto: 'Prepare-se para defender', subtexto: 'Quando ele correr, deslize!' };
       case 'CORRIDA':
       case 'BOLA_NO_AR': {
         if (!bato) return { nome: 'goleiro' };
@@ -556,10 +559,15 @@ class Jogo {
       case 'fase':
         this.aoMudarFase(e.fase);
         break;
-      case 'apito':
+      case 'apito': {
         this.audio.apito();
         this.audio.torcida(0.45, 0.8);
+        // Passos do batedor: o último (mais forte) cai logo antes do momento ideal. É o metrônomo do chute.
+        const c = p.cobranca;
+        const falta = (c.ideal! - this.tJogo) / 1000;
+        this.audio.passos([0.98, 0.72, 0.46, 0.2].map((d) => falta - d).filter((x) => x > 0.05));
         break;
+      }
       case 'resultado': {
         this.tResultado = this.tJogo;
         this.ultimoResultado = { resultado: e.resultado, repetir: e.repetir };
@@ -593,6 +601,7 @@ class Jogo {
     if (f === 'PREPARANDO') {
       this.tResultado = null;
       this.miraAoVivo = null;
+      this.contatoAoVivo = null;
       this.vestir();
       this.audio.torcida(0.15, 1);
     }
@@ -659,6 +668,24 @@ class Jogo {
     alvo.visible = mostraAlvo && !!pontoAlvo;
     if (alvo.visible) alvo.position.set(pontoAlvo!.x, pontoAlvo!.y, 0.05);
     if (p?.modo === 'versus' && alvo.visible) this.alvoApareceuNoVersus = true;
+
+    // Ponto na bola (fora do versus): a TV mostra o que o celular está apontando
+    const bt = this.hud.bolaToque;
+    const tecladoB = !!c && this.vagaDoLado(c.batedor)?.teclado;
+    const mostraBola = !!p && p.fase === 'CONTATO' && !p.ehCpu(c!.batedor) && p.modo !== 'versus' && !this.pausado;
+    bt.hidden = !mostraBola;
+    if (mostraBola && !tecladoB) {
+      const ponto = bt.querySelector('.ponto') as HTMLElement;
+      const previa = bt.querySelector('.previa') as HTMLElement;
+      const cc = this.contatoAoVivo;
+      ponto.hidden = !cc;
+      if (cc) {
+        ponto.style.left = `${50 + cc.cx * 42}%`;
+        ponto.style.top = `${50 - cc.cy * 42}%`;
+        const ef = classificarEfeito(cc, 0.7);
+        previa.textContent = `${ROTULO_EFEITO[ef]}${classificarEfeito(cc, 0.3) === 'cavadinha' ? ' (fraco = cavadinha)' : ''} · toque no celular para confirmar`;
+      } else previa.textContent = 'Aponte o celular (ou toque na bola dele) para escolher o efeito';
+    }
 
     // Câmera
     this.cams.definir(this.planoAtual(), true);
@@ -799,14 +826,14 @@ class Jogo {
       case 'MIRA':
         if (cpuB) return 'Observe o batedor';
         if (tecladoB) return 'Clique no gol para mirar';
-        return versus ? `${nb}: escolha seu canto no celular` : 'Escolha seu canto no celular';
+        return versus ? `${nb}: escolha seu canto no celular` : 'Aponte o celular para a TV para mirar · toque nele para confirmar';
       case 'CONTATO':
         if (cpuB) return 'Observe o batedor';
         if (tecladoB) return 'Clique na bola: onde o pé vai pegar?';
-        return versus ? `${nb}: toque na bola no celular` : 'Toque na bola no celular';
+        return versus ? `${nb}: toque na bola no celular` : 'Aponte para o ponto da bola · toque no celular para confirmar';
       case 'CORRIDA': {
         const bater = cpuB ? '' : tecladoB ? 'Segure <span class="tecla">ESPAÇO</span> e solte no tempo certo!' : 'Balance no tempo certo!';
-        const pular = cpuG ? '' : tecladoG ? 'Setas <span class="tecla">←</span><span class="tecla">↑</span><span class="tecla">→</span> para pular!' : 'Deslize para pular!';
+        const pular = cpuG ? '' : tecladoG ? 'Setas <span class="tecla">←</span><span class="tecla">↑</span><span class="tecla">→</span> para pular!' : 'Jogue o celular para o lado para pular!';
         if (bater && pular) return `${nb}: ${bater} · ${ng}: ${pular}`;
         return bater || pular;
       }

@@ -192,6 +192,36 @@ export class Audio {
     this.chute(0.6);
   }
 
+  /** Passos do batedor na grama, daqui a `tempos` segundos. O último é o pé de apoio (mais forte). */
+  passos(tempos: number[]) {
+    if (!this.ctx) return;
+    const c = this.ctx;
+    tempos.forEach((dt, i) => {
+      const t = c.currentTime + dt;
+      const ultimo = i === tempos.length - 1;
+      const n = this.fonteRuido();
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = ultimo ? 900 : 650;
+      const g = c.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(ultimo ? 0.9 : 0.55, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      n.connect(lp).connect(g).connect(this.mestre!);
+      n.start(t, Math.random() * 2);
+      n.stop(t + 0.14);
+      const o = c.createOscillator();
+      o.frequency.setValueAtTime(ultimo ? 95 : 80, t);
+      o.frequency.exponentialRampToValueAtTime(40, t + 0.1);
+      const go = c.createGain();
+      go.gain.setValueAtTime(ultimo ? 0.5 : 0.3, t);
+      go.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      o.connect(go).connect(this.mestre!);
+      o.start(t);
+      o.stop(t + 0.13);
+    });
+  }
+
   /** "Plim" curto da interface. */
   clique() {
     if (!this.ctx) return;
