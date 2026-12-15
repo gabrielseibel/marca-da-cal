@@ -2,7 +2,7 @@
 import { chromium } from '@playwright/test';
 const URL = process.argv[2] ?? 'https://gabrielseibel.github.io/marca-da-cal/';
 const OUT = process.argv[3];
-const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const b = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11'] });
 const ctxTela = await b.newContext({ viewport: { width: 1280, height: 720 } });
 const ctxCel = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 const tela = await ctxTela.newPage();
