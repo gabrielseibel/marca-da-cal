@@ -21,6 +21,8 @@ node scripts/medir-fps.mjs               # fps com GPU real (Chrome instalado), 
 node scripts/capturas.mjs <pasta> --gpu  # mesmas capturas com a placa de vídeo (bem mais fiel)
 node scripts/olhar-estadio.mjs <pasta>   # estádio de vários ângulos, com e sem torcida
 node scripts/capturas-controle.mjs <pasta> # telas do celular com sensor simulado (mira por apontar, goleiro)
+node scripts/retratos.mjs <pasta>        # batedor e goleiro de perto + gol inteiro (altura x trave)
+node scripts/sequencia-corrida.mjs <pasta> # quadros da corrida até o chute
 npm run arte          # Blender (sem interface) gera a arte em arte/saida e otimiza para public/modelos
 ```
 
@@ -28,11 +30,12 @@ npm run arte          # Blender (sem interface) gera a arte em arte/saida e otim
 
 - `npm run arte` roda `arte/gerar_tudo.mjs`: `estadio_v2.py` (estádio CC0 adaptado + bake), `atleta.py` (corpo no esqueleto do Mixamo + 14 animações dos .fbx), `bola_v2.py`, `gerar.py torcedor` e depois `otimizar.mjs`. Os arquivos de terceiros ficam fora do git (`arte/terceiros`, .fbx em Downloads ou `MARCA_FBX`).
 - Armadilhas do estádio de terceiros: aplicar os modificadores (espelho!) antes de apagar os vazios; tirar Subdivision/Bevel (multiplicam triângulos); exportar sem normais (luz assada); cadeiras em objeto separado (UV 0 = textura, UV 1 = luz; o estádio só tem UV 0 = luz).
-- Atleta: o nome do corpo vem no grupo pai da malha (uma malha por material); animação amostrada por tempo (`Atleta.amostrar`), clipes derivados com o quadril deslocado para emendar corrida→chute sem pulo; mergulho espelhado com `raiz.scale.x = -1`.
+- Atleta: o corpo é o personagem dos .fbx do Mixamo fundido numa pele só (remesh + pesos transferidos), com rosto esculpido por código, quadril afinado e o uniforme pintado por regiões com cortes retos (bainhas) e um pouco de volume; cabelo curto pintado no crânio, `cabelo_volume` é uma casca. Prévia: `arte/previa_rosto.py`. O nome do corpo vem no grupo pai da malha (uma malha por material); animação amostrada por tempo (`Atleta.amostrar`); mergulho espelhado com `raiz.scale.x = -ESC_GOLEIRO` (goleiro 5% maior).
+- Corrida do batedor: **não** usar o "Strike Foward Jog" (tem um chute embutido nos quadros 13–25 — era o "chute no ar"). A corrida repete o ciclo de dois passos do começo da cobrança (quadro 1 ≈ 15), recuado a cada volta (`ciclo_k`), e emenda no chute. Espera: clipe de pose procedural (`Atleta.criarClipePose`). `node scripts/pes-batedor.mjs` confere a altura do pé na corrida.
 - `arte/gerar.py` (versão anterior, procedural) segue servindo o torcedor e as funções de bake. Coordenadas do jogo convertidas com `T(x, y, z)` (Blender é z para cima).
 - Estádio: um objeto só; a UV 2 (`luz`) é feita à mão (arquibancada desenrolada em faixas; cadeiras usam a luz do degrau). Bake DIFFUSE (direto + indireto, sem cor) → `estadio_luz`; sombra do chão inteiro → `campo_sombra`. No three.js os materiais viram `MeshBasicMaterial` com `lightMap` (canal 1).
 - O otimizador precisa de `--prune-attributes false`, senão apaga a UV do lightmap (nenhum material do glTF a referencia).
-- Jogador/goleiro: malha única (modificador Skin) com esqueleto cujos ossos têm os nomes das articulações do código. `Boneco` converte as poses para o referencial de repouso de cada osso (q = local · W⁻¹ · R · W).
+- Poses procedurais (comemoração, espera) convertem para o referencial de repouso de cada osso (q = local · W⁻¹ · R · W).
 - Lugares da torcida saem em `lugares.bin` (Int16), já com a sombra da cobertura por lugar.
 - O teste de desempenho roda no projeto Playwright `gpu` (Chrome instalado + placa de vídeo); WebGL por software não mede fps de verdade. Os outros e2e usam `?qualidade=0`.
 
@@ -51,5 +54,5 @@ Para testar tela e controle no mesmo navegador sem PeerJS: `?rede=local` nas dua
 - No versus, o alvo do batedor nunca aparece na tela do PC (o e2e confere `alvoApareceuNoVersus`).
 - Instantes do celular chegam no relógio do celular; converta com `vaga.relogio.paraLocal()` antes de avaliar o tempo.
 - `window.__marca` existe nas duas páginas para testes (forçar resultado, fixar semente, simular entradas). Mantenha-o funcionando.
-- Nada de marcas, clubes, seleções ou competições reais; nada do "Sports in Motion".
+- Nada de clubes, seleções, competições ou jogadores reais; nada do "Sports in Motion". Marcas reais só como **paródia** nas placas (nome trocado, sem logotipo), a pedido do dono do projeto.
 - Commits pequenos, em português.

@@ -91,8 +91,10 @@ Na tela: céu físico com nuvens, gramado desenhado em shader (faixas de corte e
 
 - **Estádio:** "Soccer Stadium Lower Poly", de MrChimp2313 ([Blend Swap](http://www.blendswap.com/blends/view/70545)), **CC0** (domínio público). Adaptado: sem as cadeiras individuais, com fileiras leves, torcida e luz assada.
 - **Bola:** geometria de "Nike Seitiro BPL version", de directoryuser ([Blend Swap](http://www.blendswap.com/blends/view/57234)), **CC-BY-SA 3.0** (fan art, uso não comercial). A textura original (com marcas) não é usada: a pintura dos gomos é nossa e sem logotipos. A bola derivada segue sob CC-BY-SA 3.0.
-- **Animações:** [Mixamo](https://www.mixamo.com) (Adobe) — corrida, cobrança de pênalti e movimentos de goleiro, usadas dentro do jogo conforme a licença do Mixamo. O corpo dos jogadores é nosso, feito no Blender sobre o esqueleto do Mixamo.
+- **Jogadores e animações:** [Mixamo](https://www.mixamo.com) (Adobe) — o personagem dos .fbx (fundido numa pele só, com rosto esculpido e uniforme feitos no Blender) e as animações de cobrança e de goleiro, usados dentro do jogo conforme a licença do Mixamo.
 
-O resto é original: código, jogadores, sons (sintetizados com Web Audio) e marcas das placas, todas inventadas. Bibliotecas: [three.js](https://threejs.org) (MIT), [PeerJS](https://peerjs.com) (MIT) com o servidor público de sinalização do PeerJS, [qrcode](https://github.com/soldair/node-qrcode) (MIT). Fontes: Lilita One e Nunito (Google Fonts, OFL).
+As placas de publicidade são **paródias** de marcas conhecidas (só o nome trocado, nenhum logotipo), em tom de brincadeira; o jogo não tem relação com nenhuma delas.
+
+O resto é original: código, sons (sintetizados com Web Audio) e o uniforme/rosto dos jogadores. Bibliotecas: [three.js](https://threejs.org) (MIT), [PeerJS](https://peerjs.com) (MIT) com o servidor público de sinalização do PeerJS, [qrcode](https://github.com/soldair/node-qrcode) (MIT). Fontes: Lilita One e Nunito (Google Fonts, OFL).
 
 Inspirado na ideia de "celular como controle" de jogos de festa; nenhum nome, arte, texto ou som de outro jogo foi usado.
