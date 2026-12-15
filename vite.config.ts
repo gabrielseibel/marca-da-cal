@@ -13,6 +13,7 @@ export default defineConfig(({ mode }) => ({
   preview: { port: 4190, strictPort: true },
   build: {
     target: 'es2020',
+    chunkSizeWarningLimit: 800,
     rollupOptions: {
       input: {
         index: raiz('./index.html'),
