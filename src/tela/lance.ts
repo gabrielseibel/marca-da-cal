@@ -30,7 +30,7 @@ const MARCA = CONFIG.campo.distanciaMarca;
 const Z_GOLEIRO = 0.35;
 const DUR_MERGULHO = 430;
 
-export const INICIO_BATEDOR = new THREE.Vector3(-1.75, 0, MARCA + 3.5);
+export const INICIO_BATEDOR = new THREE.Vector3(-1.2, 0, MARCA + 2.9);
 export const CONTATO_BATEDOR = new THREE.Vector3(-0.16, 0, MARCA + 0.52);
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));

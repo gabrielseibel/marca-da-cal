@@ -29,6 +29,8 @@ export class Sala {
   emJogo = false;
   aoMensagem: (v: Vaga, m: DoControle) => void = () => {};
   aoMudanca: () => void = () => {};
+  /** Um celular entrou (ou voltou) numa vaga: precisa receber a tela atual de novo. */
+  aoEntrar: (v: Vaga) => void = () => {};
   aoErroRede: (msg: string) => void = () => {};
   private pingId = 0;
   private pingsPendentes = new Map<number, number>();
@@ -155,12 +157,15 @@ export class Sala {
     // Reconexão: o mesmo aparelho volta para a mesma vaga.
     let v = this.jogadores.find((x) => x.idAparelho === m.idAparelho) ?? null;
     if (!v) {
-      let livre = this.vagas.findIndex((x) => x === null);
-      if (livre < 0 && !this.emJogo) livre = this.vagas.findIndex((x) => !!x && !x.conectado);
+      // Durante a partida, um aparelho novo (link aberto de novo noutra aba) assume a vaga de quem caiu.
+      let livre = this.emJogo ? this.vagas.findIndex((x) => !!x && !x.conectado && !x.teclado) : -1;
+      if (livre < 0) livre = this.vagas.findIndex((x) => x === null);
+      if (livre < 0) livre = this.vagas.findIndex((x) => !!x && !x.conectado && !x.teclado);
       if (livre < 0) {
         c.enviar({ t: 'erro', texto: this.emJogo ? 'Partida em andamento. Espere acabar para entrar.' : 'Sala cheia (2 jogadores).' } satisfies DaTela);
         return null;
       }
+      const antiga = this.vagas[livre];
       v = {
         indice: livre,
         nome,
@@ -173,15 +178,19 @@ export class Sala {
         teclado: false,
       };
       this.vagas[livre] = v;
-      v.cor = this.corLivre(m.cor);
+      // Quem retoma a vaga no meio do jogo herda a cor do time.
+      v.cor = antiga && this.emJogo ? antiga.cor : this.corLivre(m.cor);
     } else {
       v.nome = nome;
     }
     if (v.canal && v.canal !== c) v.canal.fechar();
+    // Aparelho (ou aba) novo = relógio com outra origem: recomeça a sincronização.
+    if (v.canal !== c) v.relogio = new Relogio();
     v.canal = c;
     v.conectado = true;
     v.ultimoContato = agora();
     c.enviar({ t: 'boasVindas', v: VERSAO_PROTOCOLO, vaga: v.indice, cor: v.cor, nome: v.nome } satisfies DaTela);
+    this.aoEntrar(v);
     // Rajada de pings para acertar o relógio logo de cara.
     for (let i = 0; i < CONFIG.rede.rajadaInicialPings; i++) setTimeout(() => this.ping(v!), 60 + i * 140);
     this.aoMudanca();

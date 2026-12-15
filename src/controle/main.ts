@@ -87,6 +87,8 @@ const st = {
   pings: new Map<number, number>(),
   /** Para testes: última tela renderizada. */
   nomeTela: '',
+  /** Para testes: simula a rede caída (não manda nem recebe nada). */
+  congelado: false,
 };
 
 const grafico = debug ? new GraficoSensor(document.getElementById('grafico') as HTMLCanvasElement) : null;
@@ -118,10 +120,14 @@ function trocarTela(chave: string, nome: string, montar: () => { el: HTMLElement
 // ------------------------------------------------------------------ rede
 
 function enviar(m: DoControle) {
-  if (st.canal && st.conectado) st.canal.enviar(m);
+  if (st.canal && st.conectado && !st.congelado) st.canal.enviar(m);
 }
 
+/** Evita duas tentativas de conexão ao mesmo tempo. */
+let tentando = false;
+
 async function entrar() {
+  if (tentando) return;
   if (!codigoValido(st.sala)) {
     st.erro = 'Código da sala inválido. São 4 letras, como aparece na tela.';
     st.local = 'entrar';
@@ -131,6 +137,7 @@ async function entrar() {
   guardar.gravar(localStorage, K.nome, st.nome);
   st.local = st.reconectando ? 'reconectando' : 'conectando';
   render();
+  tentando = true;
   try {
     const canal = await conectar(rede, st.sala);
     ligarCanal(canal);
@@ -139,6 +146,8 @@ async function entrar() {
     st.erro = (e as Error).message || ERRO_CONEXAO;
     st.local = 'erro';
     render();
+  } finally {
+    tentando = false;
   }
 }
 
@@ -164,9 +173,11 @@ function ligarCanal(canal: Canal) {
 }
 
 function receber(m: DaTela) {
+  if (st.congelado) return;
   st.ultimoDoPc = agora();
   switch (m.t) {
     case 'boasVindas': {
+      inicioReconexao = 0;
       st.vaga = m.vaga;
       st.cor = m.cor;
       st.reconectando = false;
@@ -186,7 +197,7 @@ function receber(m: DaTela) {
       break;
     }
     case 'ping':
-      st.canal?.enviar({ t: 'pong', id: m.id, t0: m.t0, tCel: agora() } satisfies DoControle);
+      enviar({ t: 'pong', id: m.id, t0: m.t0, tCel: agora() });
       break;
     case 'pong': {
       const t0 = st.pings.get(m.id);
@@ -213,7 +224,8 @@ function receber(m: DaTela) {
 }
 
 function perdeuConexao() {
-  if (st.local === 'erro' || st.reconectando) return;
+  // Se a tentativa anterior conectou mas a tela nunca respondeu, o batimento chama de novo: tenta outra vez.
+  if (st.local === 'erro') return;
   st.reconectando = true;
   st.canal = null;
   entrar();
@@ -237,7 +249,7 @@ function agendarReconexao() {
 
 // Batimento do lado do celular: pinga o PC e percebe se ele sumiu.
 setInterval(() => {
-  if (!st.conectado || !st.canal) return;
+  if (!st.conectado || !st.canal || st.congelado) return;
   const id = ++st.pingId;
   st.pings.set(id, agora());
   if (st.pings.size > 20) st.pings.delete(st.pings.keys().next().value!);
@@ -834,6 +846,8 @@ window.__marca = {
   deslizar: (z: Zona) => ganchos.deslizar(z),
   proxima: () => enviar({ t: 'proxima' }),
   menu: (acao: AcaoMenu, valor?: string) => enviar({ t: 'menu', acao, valor }),
+  congelar: () => (st.congelado = true),
+  descongelar: () => (st.congelado = false),
 };
 
 // ------------------------------------------------------------------ início

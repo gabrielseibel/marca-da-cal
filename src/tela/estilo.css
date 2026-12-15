@@ -216,10 +216,12 @@ body {
 .resultado {
   position: absolute;
   left: 50%;
-  top: 46%;
+  top: 30%;
   transform: translate(-50%, -50%);
   text-align: center;
   pointer-events: none;
+  width: max-content;
+  max-width: 94vw;
 }
 .resultado[hidden] {
   display: none;

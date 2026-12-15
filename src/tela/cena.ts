@@ -73,7 +73,7 @@ class Rede {
       const t = tex.clone();
       t.needsUpdate = true;
       t.repeat.set(rx, ry);
-      return new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false });
+      return new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false });
     };
     const L = CONFIG.campo.larguraGol;
     // Fundo inclinado (do travessão recuado até o chão mais recuado), com muitos vértices para estufar.
@@ -532,11 +532,6 @@ export class Cena {
     bloco(new THREE.Vector3(41, 0, 26), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), 58, -Math.PI / 2);
     // Fundo oposto (aparece na câmera do goleiro)
     bloco(new THREE.Vector3(0, 0, 111), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), 64, Math.PI);
-    // Cobertura simples atrás do gol
-    const teto = new THREE.Mesh(new THREE.BoxGeometry(70, 0.4, 10), toon('#e8e4da'));
-    teto.position.set(0, 1.2 + fileiras * passo.y + 4.5, -7.5 - fileiras * passo.d + 2);
-    teto.rotation.x = -0.12;
-    this.scene.add(teto);
     // Refletores nos cantos
     const torreMat = toon('#9aa3ad');
     const luzMat = new THREE.MeshBasicMaterial({ color: '#fffbe0' });
@@ -552,6 +547,11 @@ export class Cena {
       l.position.set(x, 35, z);
       l.lookAt(0, 0, 50);
       this.scene.add(t, l);
+    }
+    // Embaralha: na qualidade baixa a torcida fica mais rala por igual, sem sumir uma arquibancada inteira.
+    for (let i = lugares.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [lugares[i], lugares[j]] = [lugares[j], lugares[i]];
     }
     this.torcida = new Torcida(lugares, ['#ff5a4e', '#2f6bff', '#ffc21a', '#ffffff', '#18c3b5', '#8a5cf6', '#ff8a3d', '#f2f2f2', '#2b2b2b']);
     this.scene.add(this.torcida.malha);

@@ -177,6 +177,11 @@ class Jogo {
       this.enviarTelas();
     };
     sala.aoMensagem = (v, m) => this.entrada(v.indice, m);
+    sala.aoEntrar = (v) => {
+      this.enviadas.delete(v.indice);
+      // O relógio do aparelho novo é outro: a barra do balanço precisa ser recalculada.
+      for (const k of [...this.idealCel.keys()]) if (k.endsWith(`-${v.indice}`)) this.idealCel.delete(k);
+    };
     sala.aoErroRede = (msg) => this.hud.toast(msg, 4000);
   }
 
@@ -734,8 +739,10 @@ class Jogo {
         sinal: sinal(l),
         batendo: p.fase !== 'FIM' && c.batedor === l && p.fase !== 'RESULTADO' && p.fase !== 'REPLAY',
       })) as [LadoPlacar, LadoPlacar];
-      const ms = p.disputa.morteSubita;
-      this.hud.placar(lados, { titulo: ms ? 'Morte súbita' : `Cobrança ${p.disputa.numeroDaCobranca}`, sub: `${NOME_DIFICULDADE[p.dificuldade]} · ${p.modo === 'versus' ? 'Versus' : 'Solo'}`, morteSubita: ms });
+      const emResultado = (p.fase === 'RESULTADO' || p.fase === 'REPLAY' || p.fase === 'FIM') && !c.repetir;
+      const num = emResultado ? p.disputa.cobrancas[c.batedor].length : p.disputa.numeroDaCobranca;
+      const ms = num > CONFIG.partida.cobrancasRegulamentares;
+      this.hud.placar(lados, { titulo: ms ? 'Morte súbita' : `Cobrança ${num}`, sub: `${NOME_DIFICULDADE[p.dificuldade]} · ${p.modo === 'versus' ? 'Versus' : 'Solo'}`, morteSubita: ms });
     }
     this.hud.instrucao(this.textoInstrucao());
 
@@ -759,8 +766,11 @@ class Jogo {
                 : '';
       const resta = c.replay ? Math.max(0, P.replayDepoisMs + P.replayDuracaoMs - (this.tJogo - this.tResultado!)) : Math.max(0, P.autoAvancoMs - (this.tJogo - this.tResultado!));
       const ultima = p.encerrada && !c.repetir;
-      const contagem = `${ultima ? 'Resultado final' : 'Próxima cobrança'} em ${Math.ceil(resta / 1000)}… <span style="opacity:.8">(Enter ou botão no celular)</span>`;
-      this.hud.resultado({ titulo, tom: c.repetir ? 'neutro' : gol ? 'bom' : 'ruim', icone: c.repetir ? '↺' : gol ? '✓' : '✕', sub, narracao: c.repetir ? '' : c.narracao, contagem });
+      const como = this.sala?.vagas[0]?.teclado && p.modo !== 'versus' ? 'Enter' : 'Enter ou botão no celular';
+      const contagem = `${ultima ? 'Resultado final' : 'Próxima cobrança'} em ${Math.ceil(resta / 1000)}… <span style="opacity:.8">(${como})</span>`;
+      // Solo: cores do ponto de vista do jogador. Versus: do batedor (igual às bolinhas do placar).
+      const bom = p.modo === 'solo' && c.batedor === 1 ? !gol : gol;
+      this.hud.resultado({ titulo, tom: c.repetir ? 'neutro' : bom ? 'bom' : 'ruim', icone: c.repetir ? '↺' : bom ? '✓' : '✕', sub, narracao: c.repetir ? '' : c.narracao, contagem });
     } else this.hud.resultado(null);
     this.hud.replay(p.fase === 'REPLAY');
 
